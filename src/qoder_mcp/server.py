@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import re
 import shutil
 import time
 import uuid
@@ -12,6 +11,17 @@ from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
+
+from .git_ops import (
+    DEFAULT_WORKTREE_ROOT,
+    collect_git_changes as _collect_git_changes,
+    create_worktree as _create_worktree,
+    get_git_toplevel as _get_git_toplevel,
+    merge_worktree_branch,
+    remove_worktree as _remove_worktree,
+    run_simple_cmd as _run_simple_cmd,
+    sanitize_slug as _sanitize_slug,
+)
 
 mcp = MCPServer("qoder-mcp")
 
@@ -22,13 +32,6 @@ VALID_PERMISSION_MODES = {
     "dont_ask",
     "auto",
 }
-
-DEFAULT_WORKTREE_ROOT = Path(
-    os.environ.get(
-        "QODER_MCP_WORKTREE_ROOT",
-        str(Path.home() / ".cache" / "qoder-mcp" / "worktrees"),
-    )
-)
 
 
 @dataclass
@@ -105,61 +108,6 @@ def _resolve_model(model: str | None) -> str | None:
         return model.strip()
     env_model = os.environ.get("QODER_DEFAULT_MODEL", "").strip()
     return env_model or None
-
-
-def _sanitize_slug(name: str) -> str:
-    slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", name.strip()).strip("-.")
-    return slug[:48] or uuid.uuid4().hex[:8]
-
-
-async def _run_simple_cmd(
-    cmd: list[str], cwd: str | None = None, timeout: float = 30.0
-) -> tuple[int, str, str]:
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        cwd=cwd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    try:
-        stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.communicate()
-        return -1, "", f"Command timed out after {timeout}s: {' '.join(cmd)}"
-    return (
-        proc.returncode if proc.returncode is not None else -1,
-        stdout_b.decode("utf-8", errors="replace"),
-        stderr_b.decode("utf-8", errors="replace"),
-    )
-
-
-async def _get_git_toplevel(path: str) -> str | None:
-    rc, out, _ = await _run_simple_cmd(
-        ["git", "rev-parse", "--show-toplevel"], cwd=path, timeout=10.0
-    )
-    if rc == 0 and out.strip():
-        return out.strip()
-    return None
-
-
-async def _create_worktree(
-    repo_root: str, task_id: str, worktree_name: str | None = None
-) -> tuple[str, str]:
-    slug = _sanitize_slug(worktree_name or task_id)
-    repo_name = _sanitize_slug(Path(repo_root).name)
-    worktree_dir = DEFAULT_WORKTREE_ROOT / repo_name / slug
-    worktree_dir.parent.mkdir(parents=True, exist_ok=True)
-    branch = f"qoder/{slug}"
-
-    rc, _, err = await _run_simple_cmd(
-        ["git", "worktree", "add", "-b", branch, str(worktree_dir), "HEAD"],
-        cwd=repo_root,
-        timeout=30.0,
-    )
-    if rc != 0:
-        raise RuntimeError(f"Failed to create git worktree at {worktree_dir}: {err.strip()}")
-    return str(worktree_dir), branch
 
 
 def _build_qoder_command(
@@ -248,32 +196,6 @@ def _extract_session_id(obj: Any) -> str | None:
             if isinstance(val, str) and val:
                 return val
     return None
-
-
-async def _collect_git_changes(
-    exec_cwd: str, max_diff_chars: int = 20000
-) -> tuple[str, str, str]:
-    git_root = await _get_git_toplevel(exec_cwd)
-    if not git_root:
-        return "", "", ""
-
-    _, status_out, _ = await _run_simple_cmd(
-        ["git", "status", "--short"], cwd=exec_cwd, timeout=15.0
-    )
-    _, stat_out, _ = await _run_simple_cmd(
-        ["git", "diff", "--stat", "HEAD"], cwd=exec_cwd, timeout=15.0
-    )
-    _, diff_out, _ = await _run_simple_cmd(
-        ["git", "diff", "HEAD"], cwd=exec_cwd, timeout=20.0
-    )
-
-    if len(diff_out) > max_diff_chars:
-        diff_out = (
-            diff_out[:max_diff_chars]
-            + f"\n\n... [truncated: total {len(diff_out)} chars, limit {max_diff_chars}] ..."
-        )
-
-    return status_out.strip(), stat_out.strip(), diff_out
 
 
 async def _execute_task(
@@ -542,10 +464,6 @@ async def cleanup_qoder_worktree(
         delete_branch: If True, also deletes the qoder/<name> git branch after removing the worktree.
         force: If True, passes --force to `git worktree remove` (and -D to branch delete).
     """
-    repo_root = await _get_git_toplevel(str(Path(repo_dir).expanduser().resolve()))
-    if not repo_root:
-        return {"ok": False, "error": f"Not a git repository: {repo_dir}"}
-
     branch_to_delete: str | None = None
     worktree_path = task_id_or_path
     record = _TASKS.get(task_id_or_path)
@@ -553,37 +471,46 @@ async def cleanup_qoder_worktree(
         worktree_path = record.worktree_path
         branch_to_delete = record.branch
 
-    rm_cmd = ["git", "worktree", "remove"]
-    if force:
-        rm_cmd.append("--force")
-    rm_cmd.append(worktree_path)
+    return await _remove_worktree(
+        repo_dir,
+        worktree_path,
+        branch=branch_to_delete,
+        delete_branch=delete_branch,
+        force=force,
+    )
 
-    rc, out, err = await _run_simple_cmd(rm_cmd, cwd=repo_root, timeout=30.0)
-    if rc != 0:
+
+@mcp.tool()
+async def merge_qoder_worktree(
+    repo_dir: str,
+    task_id: str,
+    commit_message: str | None = None,
+    cleanup: bool = True,
+) -> dict[str, Any]:
+    """Commit a Qoder task's worktree changes and merge its branch into the main branch.
+
+    Args:
+        repo_dir: Path to the main git repository (must have a clean working tree).
+        task_id: task_id returned by dispatch/start_qoder_task (must have a worktree and branch).
+        commit_message: Optional message used for the worktree commit and the merge commit.
+        cleanup: If True, removes the worktree and deletes the branch after a successful merge.
+    """
+    record = _TASKS.get(task_id)
+    if not record:
+        return {"ok": False, "conflict": False, "error": f"Unknown task_id: {task_id}"}
+    if not record.worktree_path or not record.branch:
         return {
             "ok": False,
-            "worktree_path": worktree_path,
-            "error": err.strip() or out.strip(),
+            "conflict": False,
+            "error": f"Task {task_id} has no worktree/branch to merge",
         }
-
-    branch_deleted = False
-    branch_error: str | None = None
-    if delete_branch and branch_to_delete:
-        flag = "-D" if force else "-d"
-        b_rc, _, b_err = await _run_simple_cmd(
-            ["git", "branch", flag, branch_to_delete], cwd=repo_root, timeout=15.0
-        )
-        branch_deleted = b_rc == 0
-        if not branch_deleted:
-            branch_error = b_err.strip()
-
-    return {
-        "ok": True,
-        "worktree_path": worktree_path,
-        "branch": branch_to_delete,
-        "branch_deleted": branch_deleted,
-        "branch_error": branch_error,
-    }
+    return await merge_worktree_branch(
+        repo_dir,
+        record.worktree_path,
+        record.branch,
+        commit_message=commit_message,
+        cleanup=cleanup,
+    )
 
 
 def main() -> None:
