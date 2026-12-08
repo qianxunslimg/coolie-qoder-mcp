@@ -6,7 +6,9 @@ from coolie.cli import build_parser
 from coolie.server import (
     DEFAULT_MODEL_FALLBACK,
     DEFAULT_REASONING_EFFORT_FALLBACK,
+    TaskRecord,
     _build_qoder_command,
+    _ingest_stream_line,
     _parse_qoder_output,
     _resolve_model,
     _resolve_reasoning_effort,
@@ -41,27 +43,39 @@ class TestQoderMcpServer(unittest.TestCase):
             os.environ.pop("QODER_DEFAULT_REASONING_EFFORT", None)
             self.assertEqual(_resolve_reasoning_effort(None), DEFAULT_REASONING_EFFORT_FALLBACK)
 
-    def test_cli_parser(self) -> None:
+    def test_cli_parser_run_batch_doctor(self) -> None:
         parser = build_parser()
         args = parser.parse_args(["run", "--cwd", "/tmp/repo", "fix bug"])
         self.assertEqual(args.command, "run")
         self.assertEqual(args.cwd, "/tmp/repo")
         self.assertEqual(args.prompt, ["fix bug"])
         self.assertFalse(args.no_worktree)
+        self.assertFalse(args.allow_external_mcp)
+
+        b_args = parser.parse_args(["batch", "--cwd", "/tmp/repo", "--tasks-file", "/tmp/t.json", "--concurrency", "3"])
+        self.assertEqual(b_args.command, "batch")
+        self.assertEqual(b_args.concurrency, 3)
+
+        d_args = parser.parse_args(["doctor"])
+        self.assertEqual(d_args.command, "doctor")
 
     def test_build_qoder_command_basic(self) -> None:
         cmd = _build_qoder_command(
             "Add unit tests",
             "/tmp/repo",
             model="Qwen4-Max",
+            reasoning_effort="high",
             permission_mode="bypass_permissions",
             resume_session_id="sess-123",
         )
         self.assertIn("-p", cmd)
         self.assertIn("-o", cmd)
-        self.assertIn("json", cmd)
+        self.assertIn("stream-json", cmd)
+        self.assertIn("--strict-mcp-config", cmd)
         self.assertIn("-m", cmd)
         self.assertIn("Qwen4-Max", cmd)
+        self.assertIn("--reasoning-effort", cmd)
+        self.assertIn("high", cmd)
         self.assertIn("-r", cmd)
         self.assertIn("sess-123", cmd)
         self.assertEqual(cmd[-2:], ["--", "Add unit tests"])
@@ -69,6 +83,38 @@ class TestQoderMcpServer(unittest.TestCase):
     def test_build_qoder_command_invalid_permission_mode(self) -> None:
         with self.assertRaises(ValueError):
             _build_qoder_command("hi", "/tmp/repo", permission_mode="invalid")
+
+    def test_stream_json_ingestion_and_timeout_fields(self) -> None:
+        rec = TaskRecord(task_id="q-test", prompt="p", repo_dir="/tmp", exec_cwd="/tmp")
+        _ingest_stream_line(rec, '{"type":"system","subtype":"init","session_id":"sid-99"}')
+        self.assertEqual(rec.session_id, "sid-99")
+        self.assertEqual(rec.last_activity, "initialized")
+
+        _ingest_stream_line(
+            rec,
+            '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"a.py"}}]}}',
+        )
+        self.assertEqual(rec.turns_completed, 1)
+        self.assertIn("Read(a.py)", rec.last_activity)
+
+        _ingest_stream_line(
+            rec,
+            '{"type":"assistant","message":{"content":[{"type":"text","text":"Draft findings"}]}}',
+        )
+        self.assertEqual(rec.turns_completed, 2)
+        self.assertEqual(rec.last_assistant_text, "Draft findings")
+
+        rec.status = "timeout"
+        full = rec.to_full_dict()
+        self.assertEqual(full["partial_text"], "Draft findings")
+        self.assertIn("-r sid-99", full["resume_hint"])
+
+        _ingest_stream_line(
+            rec,
+            '{"type":"result","subtype":"success","num_turns":3,"result":"FINAL OK","session_id":"sid-99"}',
+        )
+        self.assertEqual(rec.turns_completed, 3)
+        self.assertEqual(rec.result, "FINAL OK")
 
     def test_parse_qoder_output_json_and_ndjson(self) -> None:
         parsed, sid = _parse_qoder_output('{"session_id": "s1", "result": "ok"}')

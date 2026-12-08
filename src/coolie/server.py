@@ -24,19 +24,25 @@ from .git_ops import (
 )
 
 MCP_INSTRUCTIONS = (
-    "Use qoder-mcp to delegate coding tasks to local qodercli in isolated git worktrees. "
-    "Workflow: (1) Call dispatch_to_qoder with a clear, self-contained spec (files, interfaces, test command). "
-    "It waits up to wait_seconds (default 120s) to avoid MCP client timeouts; if the task is still running, "
-    "it keeps executing in the background and returns status='running' with a task_id. "
-    "(2) Whenever status=='running', call wait_qoder_task(task_id) until finished. "
-    "(3) For multiple independent subtasks, call start_qoder_task in parallel and then wait_qoder_task on each. "
-    "(4) Review the returned git_diff; if good, call merge_qoder_worktree(repo_dir, task_id) to commit, merge, and clean up. "
-    "If fixes are needed, re-run with resume_session_id or discard via cleanup_qoder_worktree."
+    "Use coolie-qoder-mcp to delegate coding/review tasks to local qodercli in isolated git worktrees. "
+    "Workflow: (1) Call dispatch_to_qoder with a clear, scoped spec (target files, interfaces, test command). "
+    "It waits up to wait_seconds (default 120s) to avoid MCP client timeouts; if still running, it continues "
+    "in the background and returns status='running' with live turns_completed and last_activity. "
+    "(2) Call wait_qoder_task(task_id) until finished. "
+    "(3) Review the returned result and git_diff; call merge_qoder_worktree(repo_dir, task_id) to merge & clean up, "
+    "or cleanup_qoder_worktree to discard."
 )
 
-mcp = MCPServer("qoder-mcp", instructions=MCP_INSTRUCTIONS)
+mcp = MCPServer("coolie-qoder-mcp", instructions=MCP_INSTRUCTIONS)
 
 MAX_SAFE_WAIT_SECONDS = 150
+DEFAULT_MODEL_FALLBACK = "DeepSeek-V4-Pro"
+DEFAULT_REASONING_EFFORT_FALLBACK = "high"
+DEFAULT_EFFICIENCY_PROMPT = (
+    "Work efficiently and stay strictly within the requested scope. "
+    "Batch file reads where possible, avoid redundant exploration or unrelated edits, "
+    "and return a concise, structured final response."
+)
 
 VALID_PERMISSION_MODES = {
     "default",
@@ -56,10 +62,14 @@ class TaskRecord:
     worktree_path: str | None = None
     branch: str | None = None
     model: str | None = None
+    reasoning_effort: str | None = None
     status: str = "running"  # running | completed | failed | timeout | cancelled
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
     exit_code: int | None = None
+    turns_completed: int = 0
+    last_activity: str = "starting"
+    last_assistant_text: str = ""
     result: Any = None
     session_id: str | None = None
     stderr: str = ""
@@ -76,12 +86,15 @@ class TaskRecord:
             "task_id": self.task_id,
             "status": self.status,
             "model": self.model,
+            "reasoning_effort": self.reasoning_effort,
             "repo_dir": self.repo_dir,
             "exec_cwd": self.exec_cwd,
             "worktree_path": self.worktree_path,
             "branch": self.branch,
             "session_id": self.session_id,
             "exit_code": self.exit_code,
+            "turns_completed": self.turns_completed,
+            "last_activity": self.last_activity,
             "duration_seconds": round(end - self.started_at, 2),
             "error": self.error,
         }
@@ -97,6 +110,14 @@ class TaskRecord:
                 "git_diff": self.git_diff,
             }
         )
+        if self.status == "timeout":
+            if self.last_assistant_text and not self.result:
+                data["partial_text"] = self.last_assistant_text
+            if self.session_id:
+                data["resume_hint"] = (
+                    f"coolie run --cwd {self.exec_cwd} --no-worktree "
+                    f"-r {self.session_id} 'Wrap up and output the final concise report now.'"
+                )
         return data
 
 
@@ -114,10 +135,6 @@ def _resolve_qoder_bin() -> str:
     if local_bin.exists():
         return str(local_bin)
     return "qodercli"
-
-
-DEFAULT_MODEL_FALLBACK = "DeepSeek-V4-Pro"
-DEFAULT_REASONING_EFFORT_FALLBACK = "high"
 
 
 def _resolve_model(model: str | None) -> str | None:
@@ -147,6 +164,8 @@ def _build_qoder_command(
     permission_mode: str = "bypass_permissions",
     resume_session_id: str | None = None,
     append_system_prompt: str | None = None,
+    strict_mcp_config: bool = True,
+    output_format: str = "stream-json",
 ) -> list[str]:
     if permission_mode not in VALID_PERMISSION_MODES:
         raise ValueError(
@@ -158,22 +177,120 @@ def _build_qoder_command(
         _resolve_qoder_bin(),
         "-p",
         "-o",
-        "json",
+        output_format,
         "-w",
         exec_cwd,
         "--permission-mode",
         permission_mode,
     ]
+    if strict_mcp_config:
+        cmd.append("--strict-mcp-config")
     if model:
         cmd.extend(["-m", model])
     if reasoning_effort:
         cmd.extend(["--reasoning-effort", reasoning_effort])
     if resume_session_id:
         cmd.extend(["-r", resume_session_id])
-    if append_system_prompt:
-        cmd.extend(["--append-system-prompt", append_system_prompt])
+
+    combined_sys = DEFAULT_EFFICIENCY_PROMPT
+    if append_system_prompt and append_system_prompt.strip():
+        combined_sys = f"{DEFAULT_EFFICIENCY_PROMPT}\n\n{append_system_prompt.strip()}"
+    cmd.extend(["--append-system-prompt", combined_sys])
+
     cmd.extend(["--", prompt])
     return cmd
+
+
+def _extract_session_id(obj: Any) -> str | None:
+    if isinstance(obj, dict):
+        for key in ("session_id", "sessionId", "conversation_id", "conversationId"):
+            val = obj.get(key)
+            if isinstance(val, str) and val:
+                return val
+    return None
+
+
+def _summarize_assistant_event(obj: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Return (activity_label, text_content) from a stream-json assistant event."""
+    msg = obj.get("message")
+    if not isinstance(msg, dict):
+        return None, None
+    content = msg.get("content")
+    if not isinstance(content, list):
+        return None, None
+
+    tools: list[str] = []
+    texts: list[str] = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        btype = block.get("type")
+        if btype == "tool_use":
+            name = block.get("name", "tool")
+            inp = block.get("input")
+            detail = ""
+            if isinstance(inp, dict):
+                for key in ("file_path", "path", "command", "pattern"):
+                    v = inp.get(key)
+                    if isinstance(v, str) and v:
+                        detail = v[:60]
+                        break
+            tools.append(f"{name}({detail})" if detail else str(name))
+        elif btype == "text":
+            t = block.get("text")
+            if isinstance(t, str) and t.strip():
+                texts.append(t.strip())
+
+    activity = None
+    if tools:
+        activity = "tool:" + ", ".join(tools[:3])
+    elif texts:
+        snippet = texts[-1].replace("\n", " ")[:100]
+        activity = f"text:{snippet}"
+
+    full_text = "\n".join(texts) if texts else None
+    return activity, full_text
+
+
+def _ingest_stream_line(record: TaskRecord, line: str) -> None:
+    line = line.strip()
+    if not line:
+        return
+    try:
+        obj = json.loads(line)
+    except json.JSONDecodeError:
+        return
+
+    if not isinstance(obj, dict):
+        return
+
+    sid = _extract_session_id(obj)
+    if sid and not record.session_id:
+        record.session_id = sid
+
+    etype = obj.get("type")
+    if etype == "system":
+        subtype = obj.get("subtype")
+        if subtype == "init":
+            record.last_activity = "initialized"
+    elif etype == "assistant":
+        record.turns_completed += 1
+        activity, text = _summarize_assistant_event(obj)
+        if activity:
+            record.last_activity = f"turn {record.turns_completed}: {activity}"
+        if text:
+            record.last_assistant_text = text
+    elif etype == "result":
+        if isinstance(obj.get("num_turns"), int):
+            record.turns_completed = obj["num_turns"]
+        res_text = obj.get("result")
+        if isinstance(res_text, str):
+            record.result = res_text
+        else:
+            record.result = obj
+        record.last_activity = f"finished ({obj.get('subtype', 'done')})"
+        if obj.get("is_error") and not record.error:
+            record.error = str(res_text or "qodercli reported error")
 
 
 def _parse_qoder_output(raw_stdout: str) -> tuple[Any, str | None]:
@@ -189,7 +306,7 @@ def _parse_qoder_output(raw_stdout: str) -> tuple[Any, str | None]:
     except json.JSONDecodeError:
         pass
 
-    # 2) NDJSON / JSON lines (take all valid JSON lines)
+    # 2) NDJSON / stream-json lines
     events: list[Any] = []
     session_id: str | None = None
     for line in text.splitlines():
@@ -205,7 +322,6 @@ def _parse_qoder_output(raw_stdout: str) -> tuple[Any, str | None]:
             continue
 
     if events:
-        # Return the last event if it looks like a final result, else all events
         last = events[-1]
         if isinstance(last, dict) and any(
             k in last for k in ("result", "content", "message", "output", "text")
@@ -217,13 +333,21 @@ def _parse_qoder_output(raw_stdout: str) -> tuple[Any, str | None]:
     return text, None
 
 
-def _extract_session_id(obj: Any) -> str | None:
-    if isinstance(obj, dict):
-        for key in ("session_id", "sessionId", "conversation_id", "conversationId"):
-            val = obj.get(key)
-            if isinstance(val, str) and val:
-                return val
-    return None
+async def _read_stream_events(
+    stream: asyncio.StreamReader, record: TaskRecord, raw_lines: list[str]
+) -> None:
+    while True:
+        raw = await stream.readline()
+        if not raw:
+            break
+        line = raw.decode("utf-8", errors="replace")
+        raw_lines.append(line)
+        _ingest_stream_line(record, line)
+
+
+async def _read_all_stderr(stream: asyncio.StreamReader) -> str:
+    data = await stream.read()
+    return data.decode("utf-8", errors="replace").strip()
 
 
 async def _execute_task(
@@ -235,50 +359,79 @@ async def _execute_task(
     append_system_prompt: str | None,
     timeout_seconds: int,
     max_diff_chars: int,
+    strict_mcp_config: bool = True,
 ) -> None:
+    effective_effort = _resolve_reasoning_effort(reasoning_effort)
+    record.reasoning_effort = effective_effort
     cmd = _build_qoder_command(
         record.prompt,
         record.exec_cwd,
         model=record.model,
-        reasoning_effort=_resolve_reasoning_effort(reasoning_effort),
+        reasoning_effort=effective_effort,
         permission_mode=permission_mode,
         resume_session_id=resume_session_id,
         append_system_prompt=append_system_prompt,
+        strict_mcp_config=strict_mcp_config,
+        output_format="stream-json",
     )
 
+    raw_stdout_lines: list[str] = []
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=record.exec_cwd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=10 * 1024 * 1024,  # 10 MiB line buffer for large stream-json events
         )
         record._proc = proc
+        assert proc.stdout is not None and proc.stderr is not None
+
+        stdout_reader = asyncio.create_task(
+            _read_stream_events(proc.stdout, record, raw_stdout_lines)
+        )
+        stderr_reader = asyncio.create_task(_read_all_stderr(proc.stderr))
+
         try:
-            stdout_b, stderr_b = await asyncio.wait_for(
-                proc.communicate(), timeout=timeout_seconds
+            await asyncio.wait_for(
+                asyncio.gather(stdout_reader, stderr_reader, proc.wait()),
+                timeout=timeout_seconds,
             )
             record.exit_code = proc.returncode
-            stdout_text = stdout_b.decode("utf-8", errors="replace")
-            record.stderr = stderr_b.decode("utf-8", errors="replace").strip()
-            record.result, record.session_id = _parse_qoder_output(stdout_text)
+            record.stderr = stderr_reader.result()
+            if record.result is None:
+                if record.last_assistant_text:
+                    record.result = record.last_assistant_text
+                else:
+                    parsed, sid = _parse_qoder_output("".join(raw_stdout_lines))
+                    record.result = parsed
+                    if sid and not record.session_id:
+                        record.session_id = sid
             record.status = "completed" if proc.returncode == 0 else "failed"
             if proc.returncode != 0 and not record.error:
                 record.error = f"qodercli exited with code {proc.returncode}"
         except asyncio.TimeoutError:
             proc.kill()
-            stdout_b, stderr_b = await proc.communicate()
+            await proc.wait()
+            for t in (stdout_reader, stderr_reader):
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(stdout_reader, stderr_reader, return_exceptions=True)
+            if stderr_reader.done() and not stderr_reader.cancelled():
+                try:
+                    record.stderr = stderr_reader.result()
+                except Exception:
+                    pass
             record.exit_code = -1
-            record.stderr = stderr_b.decode("utf-8", errors="replace").strip()
-            record.result, record.session_id = _parse_qoder_output(
-                stdout_b.decode("utf-8", errors="replace")
-            )
             record.status = "timeout"
-            record.error = f"qodercli timed out after {timeout_seconds}s"
+            record.error = (
+                f"qodercli timed out after {timeout_seconds}s "
+                f"(turns_completed={record.turns_completed}, last_activity={record.last_activity})"
+            )
     except asyncio.CancelledError:
         if record._proc and record._proc.returncode is None:
             record._proc.kill()
-            await record._proc.communicate()
+            await record._proc.wait()
         record.status = "cancelled"
         record.error = "Task was cancelled"
         raise
@@ -353,6 +506,8 @@ async def list_qoder_models() -> dict[str, Any]:
     return {
         "ok": rc == 0,
         "models": models,
+        "default_model": _resolve_model(None),
+        "default_reasoning_effort": _resolve_reasoning_effort(None),
         "raw_output": out.strip(),
         "stderr": err.strip(),
     }
@@ -368,8 +523,9 @@ async def _await_task_safely(record: TaskRecord, wait_seconds: int) -> dict[str,
         except asyncio.TimeoutError:
             summary = record.to_summary()
             summary["next_action"] = (
-                f"Task is still running in the background after waiting {capped_wait}s. "
-                f"Call wait_qoder_task(task_id='{record.task_id}') to keep waiting until completion."
+                f"Task is still running in the background after waiting {capped_wait}s "
+                f"(turns={record.turns_completed}, last={record.last_activity}). "
+                f"Call wait_qoder_task(task_id='{record.task_id}') to keep waiting."
             )
             return summary
     return record.to_full_dict()
@@ -392,24 +548,8 @@ async def dispatch_to_qoder(
 ) -> dict[str, Any]:
     """Run a coding task via qodercli and return structured output + git diff.
 
-    Automatically shields against MCP client timeouts: waits up to `wait_seconds` (capped at 150s).
-    If the task finishes in time, returns the full result and git diff immediately.
-    If still running, it continues in the background and returns status='running' with `task_id`
-    so you can call `wait_qoder_task(task_id)` to finish waiting without losing progress.
-
-    Args:
-        prompt: Clear, self-contained task specification for Qoder (include target files and test commands).
-        cwd: Absolute path to the target repository or directory.
-        use_worktree: If True and cwd is a git repo, isolate execution in a new git worktree (recommended).
-        worktree_name: Optional custom suffix for the worktree directory and branch (qoder/<name>).
-        model: Optional Qoder model name (defaults to QODER_DEFAULT_MODEL env var if set).
-        reasoning_effort: Optional reasoning effort level supported by qodercli.
-        permission_mode: qodercli permission mode (default: bypass_permissions for headless runs).
-        resume_session_id: Optional session_id from a previous Qoder run to continue/fix work.
-        append_system_prompt: Optional extra constraints appended to Qoder's system prompt.
-        timeout_seconds: Hard timeout in seconds before killing qodercli (default: 600).
-        wait_seconds: Max seconds to wait in this call before returning status='running' (default: 120, max: 150).
-        max_diff_chars: Maximum characters of git diff returned (default: 20000).
+    Uses stream-json + --strict-mcp-config for fast startup, live turn tracking, and partial timeout recovery.
+    Waits up to `wait_seconds` (capped at 150s); if still running, returns status='running' cleanly.
     """
     record = await _prepare_task_record(
         prompt,
@@ -434,11 +574,7 @@ async def dispatch_to_qoder(
 
 @mcp.tool()
 async def wait_qoder_task(task_id: str, wait_seconds: int = 120) -> dict[str, Any]:
-    """Wait up to `wait_seconds` (max 150s) for a running Qoder task to finish and return its full result + git diff.
-
-    If still running when the wait window elapses, returns status='running' without cancelling the task;
-    simply call wait_qoder_task again.
-    """
+    """Wait up to `wait_seconds` (max 150s) for a running Qoder task to finish and return its full result + git diff."""
     record = _TASKS.get(task_id)
     if not record:
         return {"error": f"Unknown task_id: {task_id}"}
@@ -459,10 +595,7 @@ async def start_qoder_task(
     timeout_seconds: int = 600,
     max_diff_chars: int = 20000,
 ) -> dict[str, Any]:
-    """Launch a qodercli task in the background so multiple tasks can run in parallel.
-
-    Returns immediately with task_id, worktree_path, and branch. Poll with get_qoder_task(task_id).
-    """
+    """Launch a qodercli task in the background so multiple tasks can run in parallel."""
     record = await _prepare_task_record(
         prompt,
         cwd,
@@ -486,7 +619,7 @@ async def start_qoder_task(
 
 @mcp.tool()
 async def get_qoder_task(task_id: str) -> dict[str, Any]:
-    """Get the current status and (once finished) full result and git diff of a background Qoder task."""
+    """Get the current status (including live turns/activity) or full result of a Qoder task."""
     record = _TASKS.get(task_id)
     if not record:
         return {"error": f"Unknown task_id: {task_id}"}
@@ -523,14 +656,7 @@ async def cleanup_qoder_worktree(
     delete_branch: bool = False,
     force: bool = False,
 ) -> dict[str, Any]:
-    """Remove a git worktree created for a Qoder task (and optionally delete its branch).
-
-    Args:
-        repo_dir: Path to the main git repository.
-        task_id_or_path: Either a task_id returned by dispatch/start_qoder_task, or the absolute worktree_path.
-        delete_branch: If True, also deletes the qoder/<name> git branch after removing the worktree.
-        force: If True, passes --force to `git worktree remove` (and -D to branch delete).
-    """
+    """Remove a git worktree created for a Qoder task (and optionally delete its branch)."""
     branch_to_delete: str | None = None
     worktree_path = task_id_or_path
     record = _TASKS.get(task_id_or_path)
@@ -554,14 +680,7 @@ async def merge_qoder_worktree(
     commit_message: str | None = None,
     cleanup: bool = True,
 ) -> dict[str, Any]:
-    """Commit a Qoder task's worktree changes and merge its branch into the main branch.
-
-    Args:
-        repo_dir: Path to the main git repository (must have a clean working tree).
-        task_id: task_id returned by dispatch/start_qoder_task (must have a worktree and branch).
-        commit_message: Optional message used for the worktree commit and the merge commit.
-        cleanup: If True, removes the worktree and deletes the branch after a successful merge.
-    """
+    """Commit a Qoder task's worktree changes and merge its branch into the main branch."""
     record = _TASKS.get(task_id)
     if not record:
         return {"ok": False, "conflict": False, "error": f"Unknown task_id: {task_id}"}

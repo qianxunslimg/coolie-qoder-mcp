@@ -1,13 +1,14 @@
 # coolie-qoder-mcp
 
-**Coolie（苦力）** — 把本地 `qodercli` 封装成**零轮询 CLI + 标准 MCP 服务**的轻量工具，专为「顶级大脑（Gemini 4 Neon 等）+ 本地 Qoder 苦力（默认 `DeepSeek-V4-Pro`）」打造，最大程度节省大脑额度。
+**Coolie（苦力）** — 把本地 `qodercli` 封装成**零轮询、流式追踪、支持单命令多路并发的 CLI + 标准 MCP 服务**，专为「顶级大脑（Gemini 4 Neon 等）+ 本地 Qoder 苦力（默认 `DeepSeek-V4-Pro` + `high` 推理档位）」打造，最大化速度与稳定性，最小化大脑额度消耗。
 
-## 为什么提供 `coolie` CLI + `coolie-mcp` 双模式？
+## 核心特性
 
-- **主力推荐 `coolie` CLI（零轮询、最省额度）**：
-  - Antigravity 用 `run_command` 在后台拉起 `coolie run`，系统级事件唤醒——不管 Qoder 跑 30 秒还是 15 分钟，**中间 0 轮询、0 定时闹钟、0 超时**，全程只花 **1 次派活 + 1 次验收**。
-- **兼容模式 `coolie-mcp`（标准 MCP Server）**：
-  - 兼容任何 MCP 客户端，内置 `dispatch_to_qoder`、`wait_qoder_task`（自动防 3 分钟超时）、`merge_qoder_worktree` 等全部工具。
+- **极速启动 & 防外部插件卡死**：默认传入 `--strict-mcp-config`，屏蔽 Office/外部 MCP 插件启动阻塞，保留全部原生代码工具（`Read`/`Edit`/`Write`/`Bash`/`Grep`/`Glob` 等）。
+- **实时 `stream-json` 进度追踪 + 超时保现场**：实时记录 `session_id`、`turns_completed`、`last_activity` 与最新输出；即使超时也会返回已跑轮次、部分输出、`git_diff` 以及一键续跑命令 `resume_hint`，绝不返回黑盒空白报错。
+- **单命令多路并行（`coolie batch`）**：大任务（>6 个文件或大型 PR 审查）一次命令内部并行跑 2~4 个 `qodercli` 子进程，全部结束后只唤醒大脑 **1 次**（0 轮询、0 闹钟、极省额度）。
+- **Git Worktree 隔离 + 一键合并回滚**：写代码默认自动建 worktree，验收后 `coolie merge` 一键提交、合并并清理，遇冲突自动 `git merge --abort`。
+- **双模兼容**：Antigravity 下直接用 `coolie` CLI 最省额度；同时也完整提供 `coolie-mcp` 标准 MCP Server 给其他 MCP 客户端使用。
 
 ## 安装与全局命令
 
@@ -20,22 +21,31 @@ ln -sf /home/plusai/maysafe/maysafe/learnspace/coolie-qoder-mcp/.venv/bin/coolie
 ## 常用命令
 
 ```bash
-# 1. 列出可用模型
+# 自检（检查 qodercli、默认模型与推理档位）
+coolie doctor
+
+# 列出可用模型
 coolie models
 
-# 2. 在独立 git worktree 派活（默认 DeepSeek-V4-Pro，输出结构化 JSON + git diff）
+# 单任务（默认 DeepSeek-V4-Pro + high + 独立 worktree）
 coolie run --cwd /path/to/repo --worktree-name feat-x "实现 xxx 并跑通测试"
 
-# 3. 验收通过，一键提交 + 合并回主分支 + 清理 worktree 和临时分支
+# 只读审查（不建 worktree）
+coolie run --cwd /path/to/repo --no-worktree "审查 PR 变更..."
+
+# 多路并行批处理（全部跑完只唤醒 1 次）
+coolie batch --cwd /path/to/repo --tasks-file /tmp/tasks.json --concurrency 4
+
+# 验收合并 + 自动清理
 coolie merge --repo /path/to/repo --worktree <worktree_path> --branch <branch>
 
-# 4. 丢弃改动并清理
+# 丢弃并清理
 coolie clean --repo /path/to/repo --worktree <worktree_path> --branch <branch> --force
 ```
 
 ## 环境变量
 
-- `QODER_DEFAULT_MODEL`：默认模型（未设置时默认 `DeepSeek-V4-Pro`）。
-- `QODER_DEFAULT_REASONING_EFFORT`：默认推理档位（未设置时默认 `high`；可按需改为 `low`/`medium`/`high` 或置空关闭）。
+- `QODER_DEFAULT_MODEL`：默认模型（默认 `DeepSeek-V4-Pro`）。
+- `QODER_DEFAULT_REASONING_EFFORT`：默认推理档位（默认 `high`）。
 - `QODERCLI_BIN`：自定义 `qodercli` 路径。
 - `QODER_MCP_WORKTREE_ROOT`：自定义 worktree 存放目录（默认 `~/.cache/qoder-mcp/worktrees`）。
