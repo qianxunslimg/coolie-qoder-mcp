@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "qoder-mcp"
+version = "0.1.0"
+description = "Local FastMCP server wrapping qodercli for multi-agent orchestration with git worktree isolation."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=2.0.0",
+]
+
+[project.scripts]
+qoder-mcp = "qoder_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/qoder_mcp"]
