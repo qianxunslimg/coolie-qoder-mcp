@@ -47,6 +47,7 @@ uv sync
 
 可选环境变量：
 - `QODERCLI_BIN`：自定义 `qodercli` 可执行文件路径（默认自动查找 PATH 与 `~/.local/bin/qodercli`）。
+- `QODER_DEFAULT_MODEL`：默认使用的 Qoder 模型（例如 `DeepSeek-V4-Pro`、`MiniMax-M4`、`Qwen4-Max`；调用时若显式传入 `model` 参数则会覆盖此默认值）。
 - `QODER_MCP_WORKTREE_ROOT`：自定义 worktree 存放目录（默认 `~/.cache/qoder-mcp/worktrees`）。
 
 ## 推荐协作流程（大脑 + 手脚）

@@ -100,6 +100,13 @@ def _resolve_qoder_bin() -> str:
     return "qodercli"
 
 
+def _resolve_model(model: str | None) -> str | None:
+    if model and model.strip():
+        return model.strip()
+    env_model = os.environ.get("QODER_DEFAULT_MODEL", "").strip()
+    return env_model or None
+
+
 def _sanitize_slug(name: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", name.strip()).strip("-.")
     return slug[:48] or uuid.uuid4().hex[:8]
@@ -368,6 +375,7 @@ async def _prepare_task_record(
             )
             exec_cwd = worktree_path
 
+    effective_model = _resolve_model(model)
     record = TaskRecord(
         task_id=task_id,
         prompt=prompt,
@@ -375,7 +383,7 @@ async def _prepare_task_record(
         exec_cwd=exec_cwd,
         worktree_path=worktree_path,
         branch=branch,
-        model=model,
+        model=effective_model,
     )
     _TASKS[task_id] = record
     return record
