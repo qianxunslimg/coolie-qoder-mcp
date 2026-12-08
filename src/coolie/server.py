@@ -117,6 +117,7 @@ def _resolve_qoder_bin() -> str:
 
 
 DEFAULT_MODEL_FALLBACK = "DeepSeek-V4-Pro"
+DEFAULT_REASONING_EFFORT_FALLBACK = "high"
 
 
 def _resolve_model(model: str | None) -> str | None:
@@ -126,6 +127,15 @@ def _resolve_model(model: str | None) -> str | None:
     if env_model is not None:
         return env_model.strip() or None
     return DEFAULT_MODEL_FALLBACK
+
+
+def _resolve_reasoning_effort(reasoning_effort: str | None) -> str | None:
+    if reasoning_effort and reasoning_effort.strip():
+        return reasoning_effort.strip()
+    env_effort = os.environ.get("QODER_DEFAULT_REASONING_EFFORT")
+    if env_effort is not None:
+        return env_effort.strip() or None
+    return DEFAULT_REASONING_EFFORT_FALLBACK
 
 
 def _build_qoder_command(
@@ -230,7 +240,7 @@ async def _execute_task(
         record.prompt,
         record.exec_cwd,
         model=record.model,
-        reasoning_effort=reasoning_effort,
+        reasoning_effort=_resolve_reasoning_effort(reasoning_effort),
         permission_mode=permission_mode,
         resume_session_id=resume_session_id,
         append_system_prompt=append_system_prompt,

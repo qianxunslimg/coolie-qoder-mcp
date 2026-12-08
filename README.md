@@ -36,5 +36,6 @@ coolie clean --repo /path/to/repo --worktree <worktree_path> --branch <branch> -
 ## 环境变量
 
 - `QODER_DEFAULT_MODEL`：默认模型（未设置时默认 `DeepSeek-V4-Pro`）。
+- `QODER_DEFAULT_REASONING_EFFORT`：默认推理档位（未设置时默认 `high`；可按需改为 `low`/`medium`/`high` 或置空关闭）。
 - `QODERCLI_BIN`：自定义 `qodercli` 路径。
 - `QODER_MCP_WORKTREE_ROOT`：自定义 worktree 存放目录（默认 `~/.cache/qoder-mcp/worktrees`）。

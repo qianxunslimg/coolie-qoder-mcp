@@ -5,9 +5,11 @@ from unittest import mock
 from coolie.cli import build_parser
 from coolie.server import (
     DEFAULT_MODEL_FALLBACK,
+    DEFAULT_REASONING_EFFORT_FALLBACK,
     _build_qoder_command,
     _parse_qoder_output,
     _resolve_model,
+    _resolve_reasoning_effort,
     _sanitize_slug,
     mcp,
 )
@@ -28,6 +30,16 @@ class TestQoderMcpServer(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("QODER_DEFAULT_MODEL", None)
             self.assertEqual(_resolve_model(None), DEFAULT_MODEL_FALLBACK)
+
+    def test_resolve_reasoning_effort(self) -> None:
+        with mock.patch.dict(os.environ, {"QODER_DEFAULT_REASONING_EFFORT": "medium"}):
+            self.assertEqual(_resolve_reasoning_effort(None), "medium")
+            self.assertEqual(_resolve_reasoning_effort("low"), "low")
+        with mock.patch.dict(os.environ, {"QODER_DEFAULT_REASONING_EFFORT": ""}):
+            self.assertIsNone(_resolve_reasoning_effort(None))
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("QODER_DEFAULT_REASONING_EFFORT", None)
+            self.assertEqual(_resolve_reasoning_effort(None), DEFAULT_REASONING_EFFORT_FALLBACK)
 
     def test_cli_parser(self) -> None:
         parser = build_parser()
