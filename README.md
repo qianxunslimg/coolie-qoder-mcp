@@ -30,19 +30,16 @@ uv sync
 
 ## 接入 Antigravity（MCP 配置）
 
-在 Antigravity 的 MCP 配置文件（如 `~/.gemini/antigravity/mcp_config.json` 或在 UI 的 MCP Servers 设置里新增）中加入：
+在 Antigravity 的全局 MCP 配置文件 `~/.gemini/config/mcp_config.json`（或在 UI 的 `... > MCP Servers` 设置里）加入：
 
 ```json
 {
   "mcpServers": {
     "qoder": {
-      "command": "uv",
-      "args": [
-        "--directory",
-        "/home/plusai/maysafe/maysafe/learnspace/qoder-mcp",
-        "run",
-        "qoder-mcp"
-      ]
+      "command": "/home/plusai/maysafe/maysafe/learnspace/qoder-mcp/.venv/bin/qoder-mcp",
+      "env": {
+        "QODERCLI_BIN": "/home/plusai/.local/bin/qodercli"
+      }
     }
   }
 }
