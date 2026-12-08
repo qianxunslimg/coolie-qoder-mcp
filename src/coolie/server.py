@@ -22,6 +22,7 @@ from .git_ops import (
     run_simple_cmd as _run_simple_cmd,
     sanitize_slug as _sanitize_slug,
 )
+from .stats import estimate_tokens, record_task_stats
 
 MCP_INSTRUCTIONS = (
     "Use coolie-qoder-mcp to delegate coding/review tasks to local qodercli in isolated git worktrees. "
@@ -77,6 +78,10 @@ class TaskRecord:
     git_diff_stat: str = ""
     git_diff: str = ""
     error: str | None = None
+    duration_api_ms: int = 0
+    context_usage_ratio: float = 0.0
+    reported_input_tokens: int = 0
+    reported_output_tokens: int = 0
     _proc: asyncio.subprocess.Process | None = field(default=None, repr=False)
     _bg_task: asyncio.Task[None] | None = field(default=None, repr=False)
 
@@ -108,6 +113,14 @@ class TaskRecord:
                 "git_status": self.git_status,
                 "git_diff_stat": self.git_diff_stat,
                 "git_diff": self.git_diff,
+                "usage": {
+                    "reported_input_tokens": self.reported_input_tokens,
+                    "reported_output_tokens": self.reported_output_tokens,
+                    "context_usage_ratio": self.context_usage_ratio,
+                    "duration_api_ms": self.duration_api_ms,
+                    "estimated_prompt_tokens": estimate_tokens(self.prompt),
+                    "estimated_output_tokens": estimate_tokens(_output_text(self)),
+                },
             }
         )
         if self.status == "timeout":
@@ -122,6 +135,14 @@ class TaskRecord:
 
 
 _TASKS: dict[str, TaskRecord] = {}
+
+
+def _output_text(record: TaskRecord) -> str:
+    if record.last_assistant_text:
+        return record.last_assistant_text
+    if isinstance(record.result, str):
+        return record.result
+    return ""
 
 
 def _resolve_qoder_bin() -> str:
@@ -269,6 +290,19 @@ def _ingest_stream_line(record: TaskRecord, line: str) -> None:
         record.session_id = sid
 
     etype = obj.get("type")
+
+    if etype in ("assistant", "result"):
+        usage = obj.get("usage")
+        if isinstance(usage, dict):
+            ratio = usage.get("context_usage_ratio")
+            if ratio:
+                try:
+                    record.context_usage_ratio = max(
+                        record.context_usage_ratio, float(ratio)
+                    )
+                except (TypeError, ValueError):
+                    pass
+
     if etype == "system":
         subtype = obj.get("subtype")
         if subtype == "init":
@@ -291,6 +325,19 @@ def _ingest_stream_line(record: TaskRecord, line: str) -> None:
         record.last_activity = f"finished ({obj.get('subtype', 'done')})"
         if obj.get("is_error") and not record.error:
             record.error = str(res_text or "qodercli reported error")
+
+        duration_api_ms = obj.get("duration_api_ms")
+        if isinstance(duration_api_ms, (int, float)):
+            record.duration_api_ms = int(duration_api_ms)
+        usage = obj.get("usage")
+        if isinstance(usage, dict):
+            for key, attr in (
+                ("input_tokens", "reported_input_tokens"),
+                ("output_tokens", "reported_output_tokens"),
+            ):
+                val = usage.get(key)
+                if isinstance(val, (int, float)):
+                    setattr(record, attr, int(val))
 
 
 def _parse_qoder_output(raw_stdout: str) -> tuple[Any, str | None]:
@@ -448,6 +495,26 @@ async def _execute_task(
                 record.git_diff,
             ) = await _collect_git_changes(
                 record.exec_cwd, max_diff_chars=max_diff_chars
+            )
+        except Exception:
+            pass
+        try:
+            record_task_stats(
+                {
+                    "task_id": record.task_id,
+                    "status": record.status,
+                    "model": record.model,
+                    "turns_completed": record.turns_completed,
+                    "duration_seconds": round(
+                        (record.finished_at or time.time()) - record.started_at, 2
+                    ),
+                    "duration_api_ms": record.duration_api_ms,
+                    "reported_input_tokens": record.reported_input_tokens,
+                    "reported_output_tokens": record.reported_output_tokens,
+                    "context_usage_ratio": record.context_usage_ratio,
+                    "estimated_prompt_tokens": estimate_tokens(record.prompt),
+                    "estimated_output_tokens": estimate_tokens(_output_text(record)),
+                }
             )
         except Exception:
             pass

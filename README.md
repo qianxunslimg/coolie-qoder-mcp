@@ -210,6 +210,30 @@ coolie clean --repo /path/to/repo \
   --branch qoder/feat-auth --force
 ```
 
+### 5. 令牌与工作量遥测 (`coolie stats`)
+
+Coolie 会把每次任务的令牌估算与工作量指标追加写入本地账本 `~/.cache/coolie/stats.jsonl`（可用 `COOLIE_STATS_FILE` 覆盖），并可与 Antigravity 大脑转录对比：
+
+```bash
+# 查看 Coolie 任务与大脑转录的令牌/工作量估算仪表盘
+coolie stats
+
+# 只看最近 7 天
+coolie stats --days 7
+
+# 输出 JSON（方便脚本消费）
+coolie stats --json
+
+# 跳过大脑（Antigravity）转录对比
+coolie stats --no-brain
+
+# 指定统计账本文件
+coolie stats --stats-file /path/to/stats.jsonl
+```
+
+> [!NOTE]
+> 企业版 `qodercli` 会将精确计费令牌归零，因此报告中的令牌数字均为估算值。
+
 ---
 
 ## 🔌 MCP Server 模式
@@ -293,11 +317,13 @@ coolie-qoder-mcp/
 ├── README.md                # 项目文档
 ├── src/coolie/
 │   ├── __init__.py
-│   ├── cli.py               # 零轮询 CLI (run / batch / merge / clean / models / doctor)
+│   ├── cli.py               # 零轮询 CLI (run / batch / merge / clean / models / doctor / stats)
 │   ├── server.py            # stream-json 执行引擎 & MCP 2.x Server
+│   ├── stats.py             # 令牌估算、账本持久化、工作量汇总与仪表盘
 │   └── git_ops.py           # Worktree 隔离、未跟踪文件 diff 预览、安全合并回滚
 └── tests/
     ├── test_server.py       # CLI 参数、stream-json 解析与超时字段单测
+    ├── test_stats.py        # 令牌估算、账本读写、汇总与大脑转录解析单测
     └── test_git_ops.py      # 真实临时 Git 仓库异步集成测试（含冲突回滚）
 ```
 

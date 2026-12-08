@@ -19,6 +19,12 @@ from .server import (
     _resolve_reasoning_effort,
     list_qoder_models,
 )
+from .stats import (
+    format_stats_report,
+    load_stats,
+    summarize_brain_transcripts,
+    summarize_coolie_stats,
+)
 
 
 def _print_json(data: Any) -> None:
@@ -184,6 +190,23 @@ async def _cmd_doctor(_args: argparse.Namespace) -> int:
     return 0 if rc == 0 else 1
 
 
+async def _cmd_stats(args: argparse.Namespace) -> int:
+    stats_file = Path(args.stats_file) if args.stats_file else None
+    entries = load_stats(days=args.days, stats_file=stats_file)
+    coolie_summary = summarize_coolie_stats(entries)
+    brain_summary = (
+        None if args.no_brain else summarize_brain_transcripts(days=args.days)
+    )
+    if args.json:
+        data: dict[str, Any] = {"coolie": coolie_summary}
+        if brain_summary is not None:
+            data["brain"] = brain_summary
+        _print_json(data)
+    else:
+        print(format_stats_report(coolie_summary, brain_summary))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="coolie",
@@ -241,6 +264,16 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("models", help="List available Qoder CLI models.")
     sub.add_parser("doctor", help="Quick health check for qodercli and coolie defaults.")
 
+    # coolie stats
+    p_stats = sub.add_parser(
+        "stats",
+        help="Show token & workload telemetry for coolie tasks and Brain transcripts.",
+    )
+    p_stats.add_argument("--days", type=int, default=None, help="Only include entries from the last N days.")
+    p_stats.add_argument("--json", action="store_true", help="Emit JSON instead of a human-readable report.")
+    p_stats.add_argument("--no-brain", action="store_true", help="Skip Brain transcript comparison.")
+    p_stats.add_argument("--stats-file", default=None, help="Override the stats ledger JSONL file.")
+
     return parser
 
 
@@ -254,6 +287,7 @@ def main(argv: list[str] | None = None) -> None:
         "clean": _cmd_clean,
         "models": _cmd_models,
         "doctor": _cmd_doctor,
+        "stats": _cmd_stats,
     }
     rc = asyncio.run(handlers[args.command](args))
     raise SystemExit(rc)
