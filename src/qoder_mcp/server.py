@@ -23,7 +23,20 @@ from .git_ops import (
     sanitize_slug as _sanitize_slug,
 )
 
-mcp = MCPServer("qoder-mcp")
+MCP_INSTRUCTIONS = (
+    "Use qoder-mcp to delegate coding tasks to local qodercli in isolated git worktrees. "
+    "Workflow: (1) Call dispatch_to_qoder with a clear, self-contained spec (files, interfaces, test command). "
+    "It waits up to wait_seconds (default 120s) to avoid MCP client timeouts; if the task is still running, "
+    "it keeps executing in the background and returns status='running' with a task_id. "
+    "(2) Whenever status=='running', call wait_qoder_task(task_id) until finished. "
+    "(3) For multiple independent subtasks, call start_qoder_task in parallel and then wait_qoder_task on each. "
+    "(4) Review the returned git_diff; if good, call merge_qoder_worktree(repo_dir, task_id) to commit, merge, and clean up. "
+    "If fixes are needed, re-run with resume_session_id or discard via cleanup_qoder_worktree."
+)
+
+mcp = MCPServer("qoder-mcp", instructions=MCP_INSTRUCTIONS)
+
+MAX_SAFE_WAIT_SECONDS = 150
 
 VALID_PERMISSION_MODES = {
     "default",
@@ -330,6 +343,23 @@ async def list_qoder_models() -> dict[str, Any]:
     }
 
 
+async def _await_task_safely(record: TaskRecord, wait_seconds: int) -> dict[str, Any]:
+    """Wait up to min(wait_seconds, MAX_SAFE_WAIT_SECONDS) without cancelling the background task."""
+    capped_wait = max(1, min(wait_seconds, MAX_SAFE_WAIT_SECONDS))
+    bg = record._bg_task
+    if bg and not bg.done():
+        try:
+            await asyncio.wait_for(asyncio.shield(bg), timeout=capped_wait)
+        except asyncio.TimeoutError:
+            summary = record.to_summary()
+            summary["next_action"] = (
+                f"Task is still running in the background after waiting {capped_wait}s. "
+                f"Call wait_qoder_task(task_id='{record.task_id}') to keep waiting until completion."
+            )
+            return summary
+    return record.to_full_dict()
+
+
 @mcp.tool()
 async def dispatch_to_qoder(
     prompt: str,
@@ -342,21 +372,28 @@ async def dispatch_to_qoder(
     resume_session_id: str | None = None,
     append_system_prompt: str | None = None,
     timeout_seconds: int = 600,
+    wait_seconds: int = 120,
     max_diff_chars: int = 20000,
 ) -> dict[str, Any]:
-    """Run a coding task synchronously via qodercli and return structured output + git diff.
+    """Run a coding task via qodercli and return structured output + git diff.
+
+    Automatically shields against MCP client timeouts: waits up to `wait_seconds` (capped at 150s).
+    If the task finishes in time, returns the full result and git diff immediately.
+    If still running, it continues in the background and returns status='running' with `task_id`
+    so you can call `wait_qoder_task(task_id)` to finish waiting without losing progress.
 
     Args:
         prompt: Clear, self-contained task specification for Qoder (include target files and test commands).
         cwd: Absolute path to the target repository or directory.
         use_worktree: If True and cwd is a git repo, isolate execution in a new git worktree (recommended).
         worktree_name: Optional custom suffix for the worktree directory and branch (qoder/<name>).
-        model: Optional Qoder model name (call list_qoder_models to inspect available models).
+        model: Optional Qoder model name (defaults to QODER_DEFAULT_MODEL env var if set).
         reasoning_effort: Optional reasoning effort level supported by qodercli.
         permission_mode: qodercli permission mode (default: bypass_permissions for headless runs).
         resume_session_id: Optional session_id from a previous Qoder run to continue/fix work.
         append_system_prompt: Optional extra constraints appended to Qoder's system prompt.
         timeout_seconds: Hard timeout in seconds before killing qodercli (default: 600).
+        wait_seconds: Max seconds to wait in this call before returning status='running' (default: 120, max: 150).
         max_diff_chars: Maximum characters of git diff returned (default: 20000).
     """
     record = await _prepare_task_record(
@@ -366,16 +403,31 @@ async def dispatch_to_qoder(
         worktree_name=worktree_name,
         model=model,
     )
-    await _execute_task(
-        record,
-        reasoning_effort=reasoning_effort,
-        permission_mode=permission_mode,
-        resume_session_id=resume_session_id,
-        append_system_prompt=append_system_prompt,
-        timeout_seconds=timeout_seconds,
-        max_diff_chars=max_diff_chars,
+    record._bg_task = asyncio.create_task(
+        _execute_task(
+            record,
+            reasoning_effort=reasoning_effort,
+            permission_mode=permission_mode,
+            resume_session_id=resume_session_id,
+            append_system_prompt=append_system_prompt,
+            timeout_seconds=timeout_seconds,
+            max_diff_chars=max_diff_chars,
+        )
     )
-    return record.to_full_dict()
+    return await _await_task_safely(record, wait_seconds)
+
+
+@mcp.tool()
+async def wait_qoder_task(task_id: str, wait_seconds: int = 120) -> dict[str, Any]:
+    """Wait up to `wait_seconds` (max 150s) for a running Qoder task to finish and return its full result + git diff.
+
+    If still running when the wait window elapses, returns status='running' without cancelling the task;
+    simply call wait_qoder_task again.
+    """
+    record = _TASKS.get(task_id)
+    if not record:
+        return {"error": f"Unknown task_id: {task_id}"}
+    return await _await_task_safely(record, wait_seconds)
 
 
 @mcp.tool()

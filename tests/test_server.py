@@ -65,6 +65,7 @@ class TestQoderMcpServer(unittest.TestCase):
         expected = {
             "list_qoder_models",
             "dispatch_to_qoder",
+            "wait_qoder_task",
             "start_qoder_task",
             "get_qoder_task",
             "list_qoder_tasks",
