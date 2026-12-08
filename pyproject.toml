@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "qoder-mcp"
-version = "0.1.0"
-description = "Local FastMCP server wrapping qodercli for multi-agent orchestration with git worktree isolation."
+name = "coolie-qoder-mcp"
+version = "0.2.0"
+description = "Coolie (苦力) — Zero-polling CLI & MCP worker wrapper around qodercli with git worktree isolation."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -13,7 +13,8 @@ dependencies = [
 ]
 
 [project.scripts]
-qoder-mcp = "qoder_mcp.server:main"
+coolie = "coolie.cli:main"
+coolie-mcp = "coolie.server:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/qoder_mcp"]
+packages = ["src/coolie"]

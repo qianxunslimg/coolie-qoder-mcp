@@ -116,11 +116,16 @@ def _resolve_qoder_bin() -> str:
     return "qodercli"
 
 
+DEFAULT_MODEL_FALLBACK = "DeepSeek-V4-Pro"
+
+
 def _resolve_model(model: str | None) -> str | None:
     if model and model.strip():
         return model.strip()
-    env_model = os.environ.get("QODER_DEFAULT_MODEL", "").strip()
-    return env_model or None
+    env_model = os.environ.get("QODER_DEFAULT_MODEL")
+    if env_model is not None:
+        return env_model.strip() or None
+    return DEFAULT_MODEL_FALLBACK
 
 
 def _build_qoder_command(

@@ -2,7 +2,9 @@ import os
 import unittest
 from unittest import mock
 
-from qoder_mcp.server import (
+from coolie.cli import build_parser
+from coolie.server import (
+    DEFAULT_MODEL_FALLBACK,
     _build_qoder_command,
     _parse_qoder_output,
     _resolve_model,
@@ -17,13 +19,23 @@ class TestQoderMcpServer(unittest.TestCase):
         self.assertTrue(len(_sanitize_slug("   ")) > 0)
 
     def test_resolve_model(self) -> None:
-        with mock.patch.dict(os.environ, {"QODER_DEFAULT_MODEL": "DeepSeek-V4-Pro"}):
-            self.assertEqual(_resolve_model(None), "DeepSeek-V4-Pro")
-            self.assertEqual(_resolve_model(""), "DeepSeek-V4-Pro")
+        with mock.patch.dict(os.environ, {"QODER_DEFAULT_MODEL": "Qwen4-Max"}):
+            self.assertEqual(_resolve_model(None), "Qwen4-Max")
+            self.assertEqual(_resolve_model(""), "Qwen4-Max")
             self.assertEqual(_resolve_model("MiniMax-M4"), "MiniMax-M4")
+        with mock.patch.dict(os.environ, {"QODER_DEFAULT_MODEL": ""}):
+            self.assertIsNone(_resolve_model(None))
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("QODER_DEFAULT_MODEL", None)
-            self.assertIsNone(_resolve_model(None))
+            self.assertEqual(_resolve_model(None), DEFAULT_MODEL_FALLBACK)
+
+    def test_cli_parser(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args(["run", "--cwd", "/tmp/repo", "fix bug"])
+        self.assertEqual(args.command, "run")
+        self.assertEqual(args.cwd, "/tmp/repo")
+        self.assertEqual(args.prompt, ["fix bug"])
+        self.assertFalse(args.no_worktree)
 
     def test_build_qoder_command_basic(self) -> None:
         cmd = _build_qoder_command(

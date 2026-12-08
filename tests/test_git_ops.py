@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from qoder_mcp import git_ops
-from qoder_mcp.git_ops import (
+from coolie import git_ops
+from coolie.git_ops import (
     collect_git_changes,
     create_worktree,
     merge_worktree_branch,
