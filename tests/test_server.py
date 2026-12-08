@@ -70,6 +70,7 @@ class TestQoderMcpServer(unittest.TestCase):
             "list_qoder_tasks",
             "cancel_qoder_task",
             "cleanup_qoder_worktree",
+            "merge_qoder_worktree",
         }
         self.assertTrue(expected.issubset(tool_names))
 
