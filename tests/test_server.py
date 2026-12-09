@@ -135,6 +135,7 @@ class TestQoderMcpServer(unittest.TestCase):
         expected = {
             "list_qoder_models",
             "dispatch_to_qoder",
+            "run_qoder_batch",
             "wait_qoder_task",
             "start_qoder_task",
             "get_qoder_task",
@@ -144,6 +145,29 @@ class TestQoderMcpServer(unittest.TestCase):
             "merge_qoder_worktree",
         }
         self.assertTrue(expected.issubset(tool_names))
+
+    def test_cli_parser_setup_and_stats_brain(self) -> None:
+        parser = build_parser()
+        s_args = parser.parse_args(["setup", "codex", "--with-mcp"])
+        self.assertEqual(s_args.command, "setup")
+        self.assertEqual(s_args.brain, "codex")
+        self.assertTrue(s_args.with_mcp)
+        self.assertFalse(s_args.dry_run)
+
+        d_args = parser.parse_args(["setup", "claude", "--dry-run"])
+        self.assertEqual(d_args.brain, "claude")
+        self.assertTrue(d_args.dry_run)
+
+        st_args = parser.parse_args(["stats", "--brain", "codex"])
+        self.assertEqual(st_args.command, "stats")
+        self.assertEqual(st_args.brain, "codex")
+
+        st_all = parser.parse_args(["stats"])
+        self.assertEqual(st_all.brain, "all")
+
+        st_none = parser.parse_args(["stats", "--no-brain"])
+        self.assertTrue(st_none.no_brain)
+        self.assertEqual(st_none.brain, "all")
 
 
 if __name__ == "__main__":

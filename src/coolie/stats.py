@@ -207,8 +207,78 @@ def summarize_brain_transcripts(
     return summary
 
 
+def _to_int(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def summarize_codex_sessions(
+    codex_dir: Path | None = None, days: int | None = None
+) -> dict[str, Any]:
+    codex_dir = codex_dir or Path.home() / ".codex" / "sessions"
+    summary: dict[str, Any] = {
+        "sessions": 0,
+        "tasks_completed": 0,
+        "input_tokens": 0,
+        "cached_input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_output_tokens": 0,
+        "total_tokens": 0,
+    }
+    if not codex_dir.exists():
+        return summary
+
+    cutoff = time.time() - days * 86400 if days else None
+    for file in codex_dir.glob("**/*.jsonl"):
+        try:
+            if cutoff is not None and file.stat().st_mtime < cutoff:
+                continue
+            summary["sessions"] += 1
+            last_token_count: dict[str, Any] | None = None
+            for line in file.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(obj, dict) or obj.get("type") != "event_msg":
+                    continue
+                payload = obj.get("payload")
+                if not isinstance(payload, dict):
+                    continue
+                ptype = payload.get("type")
+                if ptype == "task_complete":
+                    summary["tasks_completed"] += 1
+                elif ptype == "token_count":
+                    info = payload.get("info")
+                    if isinstance(info, dict) and isinstance(
+                        info.get("total_token_usage"), dict
+                    ):
+                        last_token_count = info["total_token_usage"]
+            if last_token_count:
+                summary["input_tokens"] += _to_int(last_token_count.get("input_tokens", 0))
+                summary["cached_input_tokens"] += _to_int(
+                    last_token_count.get("cached_input_tokens", 0)
+                )
+                summary["output_tokens"] += _to_int(last_token_count.get("output_tokens", 0))
+                summary["reasoning_output_tokens"] += _to_int(
+                    last_token_count.get("reasoning_output_tokens", 0)
+                )
+                summary["total_tokens"] += _to_int(last_token_count.get("total_tokens", 0))
+        except OSError:
+            continue
+
+    return summary
+
+
 def format_stats_report(
-    coolie_summary: dict[str, Any], brain_summary: dict[str, Any] | None = None
+    coolie_summary: dict[str, Any],
+    brain_summary: dict[str, Any] | None = None,
+    codex_summary: dict[str, Any] | None = None,
 ) -> str:
     lines: list[str] = []
     lines.append("Coolie (qodercli) Token & Workload Telemetry")
@@ -271,6 +341,22 @@ def format_stats_report(
             f"  Estimated output     : {brain_summary.get('estimated_brain_output_tokens', 0):,}"
         )
 
+    if codex_summary is not None:
+        lines.append("=" * 62)
+        lines.append("Codex Brain (Codex CLI / VS Code) Session Telemetry")
+        lines.append("-" * 62)
+        lines.append(f"  Sessions              : {codex_summary.get('sessions', 0)}")
+        lines.append(f"  Tasks completed       : {codex_summary.get('tasks_completed', 0)}")
+        lines.append("-" * 62)
+        lines.append("  Tokens (exact)")
+        lines.append(f"    Total               : {codex_summary.get('total_tokens', 0):,}")
+        lines.append(f"    Input               : {codex_summary.get('input_tokens', 0):,}")
+        lines.append(f"    Cached input        : {codex_summary.get('cached_input_tokens', 0):,}")
+        lines.append(f"    Output              : {codex_summary.get('output_tokens', 0):,}")
+        lines.append(
+            f"    Reasoning output    : {codex_summary.get('reasoning_output_tokens', 0):,}"
+        )
+
     lines.append("=" * 62)
-    lines.append("Note: enterprise qodercli zeroes exact billing tokens; all figures are estimates.")
+    lines.append("Note: enterprise qodercli zeroes exact billing tokens; Coolie figures are estimates, Codex tokens are exact.")
     return "\n".join(lines)
