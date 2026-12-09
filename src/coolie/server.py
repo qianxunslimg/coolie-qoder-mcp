@@ -41,8 +41,10 @@ DEFAULT_MODEL_FALLBACK = "DeepSeek-V4-Pro"
 DEFAULT_REASONING_EFFORT_FALLBACK = "high"
 DEFAULT_EFFICIENCY_PROMPT = (
     "Work efficiently and stay strictly within the requested scope. "
-    "Batch file reads where possible, avoid redundant exploration or unrelated edits, "
-    "and return a concise, structured final response."
+    "Target finishing within ~15-20 tool turns: batch file reads in parallel, "
+    "start editing early once you have enough context, and avoid redundant exploration or unrelated edits. "
+    "Do NOT run heavy multi-minute source builds (e.g., compiling C++/FFmpeg toolchains) or large network downloads "
+    "unless explicitly requested—run only fast targeted syntax/unit checks and return a concise, structured final response."
 )
 
 VALID_PERMISSION_MODES = {
@@ -504,7 +506,10 @@ async def _execute_task(
                     "task_id": record.task_id,
                     "status": record.status,
                     "model": record.model,
+                    "reasoning_effort": record.reasoning_effort,
                     "turns_completed": record.turns_completed,
+                    "last_activity": record.last_activity,
+                    "error": record.error,
                     "duration_seconds": round(
                         (record.finished_at or time.time()) - record.started_at, 2
                     ),
@@ -609,7 +614,7 @@ async def dispatch_to_qoder(
     permission_mode: str = "bypass_permissions",
     resume_session_id: str | None = None,
     append_system_prompt: str | None = None,
-    timeout_seconds: int = 600,
+    timeout_seconds: int = 900,
     wait_seconds: int = 120,
     max_diff_chars: int = 20000,
 ) -> dict[str, Any]:
@@ -659,7 +664,7 @@ async def start_qoder_task(
     permission_mode: str = "bypass_permissions",
     resume_session_id: str | None = None,
     append_system_prompt: str | None = None,
-    timeout_seconds: int = 600,
+    timeout_seconds: int = 900,
     max_diff_chars: int = 20000,
 ) -> dict[str, Any]:
     """Launch a qodercli task in the background so multiple tasks can run in parallel."""
@@ -691,7 +696,7 @@ async def run_qoder_batch(
     concurrency: int = 4,
     model: str | None = None,
     reasoning_effort: str | None = None,
-    timeout_seconds: int = 600,
+    timeout_seconds: int = 900,
     wait_seconds: int = 120,
     max_diff_chars: int = 20000,
 ) -> dict[str, Any]:

@@ -26,14 +26,15 @@ ANTIGRAVITY_GEMINI_RULE = """\
 
 - **Handle directly**: pure Q&A, quick lookups, architecture planning, root-cause debugging, and small edits (1–2 files or ≤30 lines).
 - **Auto-delegate via `coolie` CLI (`DeepSeek-V4-Pro` + `high` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
-- **Rules**:
-  1. For a single focused task, run it in the background via `run_command` with `WaitMsBeforeAsync=500`:
-     `coolie run --cwd <repo> --worktree-name <slug> "<spec>"`
-  2. For >6 files or large PR reviews, split upfront into 2–4 subtasks via ONE background `run_command`:
+- **Rules to keep Coolie fast & prevent timeouts**:
+  1. **Pin exact paths in the spec**: always pass concrete target files + 1–2 reference/template files so Coolie finishes in ~15–20 turns instead of wandering the repo. Never ask Coolie to run heavy multi-minute C++/FFmpeg source builds—delegate code/recipe/test writing + fast checks only.
+  2. **Parallelize upfront**: for >6 files or large PR reviews, split into 2–4 focused subtasks via ONE background `run_command` (`WaitMsBeforeAsync=500`):
      `coolie batch --cwd <repo> --tasks-file <file>`
-  3. NEVER use `schedule` timers or polling loops — let the OS background-task completion wake you ONCE.
-  4. NEVER debug or probe `coolie` / `qodercli` (no `PONG` pings, no logs) — treat them as opaque workers.
-  5. Review the returned `git_diff`, then `coolie merge` (or `coolie clean --force`).
+  3. **Single focused task**: run in background via `run_command` (`WaitMsBeforeAsync=500`):
+     `coolie run --cwd <repo> --worktree-name <slug> "<spec>"`
+  4. **ZERO polling & ZERO timers**: NEVER use `schedule` timers or polling loops — let OS background-task completion wake you ONCE.
+  5. **NEVER debug `coolie`/`qodercli`**: no `PONG` pings or log digging. On timeout with `session_id`, run `resume_hint` once to wrap up; if `turns_completed == 0`, handle directly.
+  6. **Land cleanly**: review `git_diff`, then `coolie merge` (or `coolie clean --force`).
 """
 
 ANTIGRAVITY_SKILL = """\
@@ -67,7 +68,10 @@ CODEX_AGENTS_RULE = """\
 
 - **Handle directly**: pure Q&A, quick lookups, architecture planning, root-cause debugging, and small edits (1–2 files or ≤30 lines).
 - **Auto-delegate to `coolie` CLI (`DeepSeek-V4-Pro` + `high` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
-- **Parallelize** >6 files or large PRs upfront via ONE `coolie batch --cwd <repo> --tasks-file <file>` call (use a generous shell timeout ≥600s).
+- **Prevent timeouts & wasted turns**:
+  - Always include **exact target files + 1–2 reference/template files** in the spec so Coolie finishes in ~15–20 turns instead of wandering the repo.
+  - Keep Coolie focused on **code/recipe/test writing + fast syntax/unit checks**; do NOT delegate heavy multi-minute C++/FFmpeg source builds or large downloads to Coolie.
+- **Parallelize** >6 files or large PRs upfront via ONE `coolie batch --cwd <repo> --tasks-file <file>` call (use a generous shell timeout ≥900s).
 - **Single focused task**: `coolie run --cwd <repo> --worktree-name <slug> "<spec>"`.
 - **MCP fallback**: if the shell sandbox blocks network/worktree access and `coolie` MCP tools are available, fall back to `dispatch_to_qoder` / `run_qoder_batch` / `wait_qoder_task` / `merge_qoder_worktree`.
 - **Never waste turns debugging** `coolie` / `qodercli` (`PONG` probes or logs); on timeout use `resume_hint` once if `session_id` is present, or handle directly if `turns_completed == 0`.

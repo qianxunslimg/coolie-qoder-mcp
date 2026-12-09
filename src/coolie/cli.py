@@ -248,7 +248,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--permission-mode", default="bypass_permissions", help="qodercli permission mode.")
         p.add_argument("--append-system-prompt", default=None, help="Extra system prompt constraints.")
         p.add_argument("--allow-external-mcp", action="store_true", help="Do not pass --strict-mcp-config (slower startup).")
-        p.add_argument("--timeout", type=int, default=600, help="Hard timeout in seconds per task (default: 600).")
+        p.add_argument("--timeout", type=int, default=900, help="Hard timeout in seconds per task (default: 900).")
         p.add_argument("--max-diff-chars", type=int, default=25000, help="Max git diff chars in output (default: 25000).")
 
     # coolie run
