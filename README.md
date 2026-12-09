@@ -15,6 +15,7 @@
 [快速开始](#-快速开始) •
 [CLI 命令](#-cli-使用指南) •
 [MCP 模式](#-mcp-server-模式) •
+[多大脑支持矩阵](#-多大脑支持矩阵) •
 [大脑接入](#-接入-antigravity--其他大脑)
 
 </div>
@@ -224,7 +225,12 @@ coolie stats --days 7
 # 输出 JSON（方便脚本消费）
 coolie stats --json
 
-# 跳过大脑（Antigravity）转录对比
+# 只看某个大脑
+coolie stats --brain codex
+coolie stats --brain antigravity
+coolie stats --brain all
+
+# 跳过大脑转录对比（等价于 --brain none）
 coolie stats --no-brain
 
 # 指定统计账本文件
@@ -256,12 +262,13 @@ coolie stats --stats-file /path/to/stats.jsonl
 ```
 
 <details>
-<summary>📋 查看 MCP 模式暴露的全部 9 个工具</summary>
+<summary>📋 查看 MCP 模式暴露的全部 10 个工具</summary>
 
 | 工具名 | 用途 |
 | :--- | :--- |
 | `list_qoder_models` | 列出当前 `qodercli` 账号可用模型与默认配置 |
 | `dispatch_to_qoder` | 派发任务（内置 120s 安全等待，防 180s MCP 超时，超时自动转后台不杀进程） |
+| `run_qoder_batch` | 单命令并行派发多个任务（内置并发信号量与安全等待，未完成返回 `status='running'` + `next_action`） |
 | `wait_qoder_task` | 继续阻塞等待后台任务完成并返回完整结果与 `git_diff` |
 | `start_qoder_task` | 立即后台起跑任务（便于并行多开） |
 | `get_qoder_task` | 查询任务实时进度（`turns_completed`、`last_activity`）或最终结果 |
@@ -271,6 +278,22 @@ coolie stats --stats-file /path/to/stats.jsonl
 | `cleanup_qoder_worktree` | 移除 worktree（可选删除临时分支） |
 
 </details>
+
+---
+
+## 🧠 多大脑支持矩阵
+
+`coolie setup <brain>` 一条命令即可把 Coolie 工作流接入不同大脑；重复执行只会覆盖 `<!-- QODER_WORKER_START/END -->` 标记块内的规则，绝不改动其它内容（如 CodeGraph 规则）。
+
+| 大脑 | 安装命令 | 写入内容 | 统计 |
+| :--- | :--- | :--- | :--- |
+| **Antigravity** | `coolie setup antigravity` | `~/.gemini/GEMINI.md`（零轮询规则）+ `~/.gemini/config/skills/qoder-worker/SKILL.md` | `coolie stats --brain antigravity` |
+| **VS Code Codex / Codex CLI** | `coolie setup codex`<br/>`coolie setup codex --with-mcp` | `~/.codex/AGENTS.md`（自动分流规则）+ `~/.codex/skills/qoder-worker/SKILL.md`（`--with-mcp` 额外把 `[mcp_servers.coolie]` 写入 `~/.codex/config.toml`） | `coolie stats --brain codex` |
+| **Claude Code** | `coolie setup claude` | `~/.claude/CLAUDE.md`（委派规则） | — |
+
+预览改动（不写盘）：`coolie setup codex --with-mcp --dry-run`
+
+查看所有大脑：`coolie stats --brain all`（默认）
 
 ---
 
@@ -317,12 +340,14 @@ coolie-qoder-mcp/
 ├── README.md                # 项目文档
 ├── src/coolie/
 │   ├── __init__.py
-│   ├── cli.py               # 零轮询 CLI (run / batch / merge / clean / models / doctor / stats)
+│   ├── cli.py               # 零轮询 CLI (run / batch / merge / clean / models / doctor / stats / setup)
 │   ├── server.py            # stream-json 执行引擎 & MCP 2.x Server
+│   ├── setup.py             # 幂等多大脑安装器 (antigravity / codex / claude)
 │   ├── stats.py             # 令牌估算、账本持久化、工作量汇总与仪表盘
 │   └── git_ops.py           # Worktree 隔离、未跟踪文件 diff 预览、安全合并回滚
 └── tests/
     ├── test_server.py       # CLI 参数、stream-json 解析与超时字段单测
+    ├── test_setup.py        # 多大脑安装器幂等性与 dry-run 单测
     ├── test_stats.py        # 令牌估算、账本读写、汇总与大脑转录解析单测
     └── test_git_ops.py      # 真实临时 Git 仓库异步集成测试（含冲突回滚）
 ```

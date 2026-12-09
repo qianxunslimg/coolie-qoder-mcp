@@ -19,10 +19,12 @@ from .server import (
     _resolve_reasoning_effort,
     list_qoder_models,
 )
+from .setup import setup_brain
 from .stats import (
     format_stats_report,
     load_stats,
     summarize_brain_transcripts,
+    summarize_codex_sessions,
     summarize_coolie_stats,
 )
 
@@ -194,17 +196,38 @@ async def _cmd_stats(args: argparse.Namespace) -> int:
     stats_file = Path(args.stats_file) if args.stats_file else None
     entries = load_stats(days=args.days, stats_file=stats_file)
     coolie_summary = summarize_coolie_stats(entries)
-    brain_summary = (
-        None if args.no_brain else summarize_brain_transcripts(days=args.days)
-    )
+
+    brain = args.brain
+    if getattr(args, "no_brain", False):
+        brain = "none"
+
+    brain_summary = None
+    codex_summary = None
+    if brain in ("all", "antigravity"):
+        brain_summary = summarize_brain_transcripts(days=args.days)
+    if brain in ("all", "codex"):
+        codex_summary = summarize_codex_sessions(days=args.days)
+
     if args.json:
         data: dict[str, Any] = {"coolie": coolie_summary}
         if brain_summary is not None:
             data["brain"] = brain_summary
+        if codex_summary is not None:
+            data["codex"] = codex_summary
         _print_json(data)
     else:
-        print(format_stats_report(coolie_summary, brain_summary))
+        print(format_stats_report(coolie_summary, brain_summary, codex_summary))
     return 0
+
+
+async def _cmd_setup(args: argparse.Namespace) -> int:
+    try:
+        result = setup_brain(args.brain, with_mcp=args.with_mcp, dry_run=args.dry_run)
+    except ValueError as exc:
+        _print_json({"ok": False, "error": str(exc)})
+        return 2
+    _print_json(result)
+    return 0 if result.get("ok") else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -264,6 +287,15 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("models", help="List available Qoder CLI models.")
     sub.add_parser("doctor", help="Quick health check for qodercli and coolie defaults.")
 
+    # coolie setup
+    p_setup = sub.add_parser(
+        "setup",
+        help="Install/refresh the Coolie worker rules for a Brain (antigravity/codex/claude).",
+    )
+    p_setup.add_argument("brain", choices=["antigravity", "codex", "claude"], help="Target brain to configure.")
+    p_setup.add_argument("--with-mcp", action="store_true", help="Also configure the coolie MCP server (codex).")
+    p_setup.add_argument("--dry-run", action="store_true", help="Preview changes without writing any files.")
+
     # coolie stats
     p_stats = sub.add_parser(
         "stats",
@@ -271,7 +303,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_stats.add_argument("--days", type=int, default=None, help="Only include entries from the last N days.")
     p_stats.add_argument("--json", action="store_true", help="Emit JSON instead of a human-readable report.")
-    p_stats.add_argument("--no-brain", action="store_true", help="Skip Brain transcript comparison.")
+    p_stats.add_argument("--brain", choices=["all", "antigravity", "codex", "none"], default="all", help="Which brain(s) to include (default: all).")
+    p_stats.add_argument("--no-brain", action="store_true", help="Skip Brain transcript comparison (alias for --brain none).")
     p_stats.add_argument("--stats-file", default=None, help="Override the stats ledger JSONL file.")
 
     return parser
@@ -288,6 +321,7 @@ def main(argv: list[str] | None = None) -> None:
         "models": _cmd_models,
         "doctor": _cmd_doctor,
         "stats": _cmd_stats,
+        "setup": _cmd_setup,
     }
     rc = asyncio.run(handlers[args.command](args))
     raise SystemExit(rc)

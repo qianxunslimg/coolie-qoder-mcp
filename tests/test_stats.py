@@ -12,6 +12,7 @@ from coolie.stats import (
     load_stats,
     record_task_stats,
     summarize_brain_transcripts,
+    summarize_codex_sessions,
     summarize_coolie_stats,
 )
 
@@ -210,6 +211,83 @@ class TestFormatStatsReport(unittest.TestCase):
 
         text2 = format_stats_report(coolie)
         self.assertNotIn("Brain (Antigravity)", text2)
+
+    def test_report_with_codex(self) -> None:
+        coolie = summarize_coolie_stats([])
+        text = format_stats_report(
+            coolie,
+            codex_summary={
+                "sessions": 2,
+                "tasks_completed": 3,
+                "total_tokens": 1000,
+                "input_tokens": 500,
+                "cached_input_tokens": 100,
+                "output_tokens": 300,
+                "reasoning_output_tokens": 100,
+            },
+        )
+        self.assertIn("Codex Brain", text)
+        self.assertIn("Tasks completed", text)
+        self.assertIn("Sessions", text)
+        self.assertIn("1,000", text)
+
+
+class TestSummarizeCodexSessions(unittest.TestCase):
+    def test_missing_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            s = summarize_codex_sessions(codex_dir=Path(d) / "nope")
+            self.assertEqual(s["sessions"], 0)
+            self.assertEqual(s["tasks_completed"], 0)
+            self.assertEqual(s["total_tokens"], 0)
+            self.assertEqual(s["input_tokens"], 0)
+            self.assertEqual(s["output_tokens"], 0)
+
+    def test_parse_token_count_and_task_complete(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            sess = Path(d) / "sessions"
+            f = sess / "rollout" / "s1.jsonl"
+            f.parent.mkdir(parents=True)
+            f.write_text(
+                '{"type":"event_msg","payload":{"type":"task_complete"}}\n'
+                '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":'
+                '{"input_tokens":100,"cached_input_tokens":20,"output_tokens":50,'
+                '"reasoning_output_tokens":10,"total_tokens":180}}}}\n'
+                '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":'
+                '{"input_tokens":200,"cached_input_tokens":30,"output_tokens":60,'
+                '"reasoning_output_tokens":15,"total_tokens":305}}}}\n'
+                '{"type":"other"}\n',
+                encoding="utf-8",
+            )
+            s = summarize_codex_sessions(codex_dir=sess)
+            self.assertEqual(s["sessions"], 1)
+            self.assertEqual(s["tasks_completed"], 1)
+            # last token_count event wins
+            self.assertEqual(s["input_tokens"], 200)
+            self.assertEqual(s["cached_input_tokens"], 30)
+            self.assertEqual(s["output_tokens"], 60)
+            self.assertEqual(s["reasoning_output_tokens"], 15)
+            self.assertEqual(s["total_tokens"], 305)
+
+    def test_days_filter(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            sess = Path(d) / "sessions"
+            old = sess / "old" / "a.jsonl"
+            new = sess / "new" / "b.jsonl"
+            old.parent.mkdir(parents=True)
+            new.parent.mkdir(parents=True)
+            old.write_text(
+                '{"type":"event_msg","payload":{"type":"task_complete"}}\n',
+                encoding="utf-8",
+            )
+            new.write_text(
+                '{"type":"event_msg","payload":{"type":"task_complete"}}\n',
+                encoding="utf-8",
+            )
+            old_time = time.time() - 10 * 86400
+            os.utime(old, (old_time, old_time))
+            s = summarize_codex_sessions(codex_dir=sess, days=1)
+            self.assertEqual(s["sessions"], 1)
+            self.assertEqual(s["tasks_completed"], 1)
 
 
 class TestIngestStreamLineUsage(unittest.TestCase):

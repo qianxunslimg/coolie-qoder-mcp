@@ -685,6 +685,145 @@ async def start_qoder_task(
 
 
 @mcp.tool()
+async def run_qoder_batch(
+    tasks: list[dict[str, Any]],
+    cwd: str,
+    concurrency: int = 4,
+    model: str | None = None,
+    reasoning_effort: str | None = None,
+    timeout_seconds: int = 600,
+    wait_seconds: int = 120,
+    max_diff_chars: int = 20000,
+) -> dict[str, Any]:
+    """Run multiple qodercli tasks in parallel and wait up to wait_seconds for them.
+
+    Each item may override `name`, `prompt`, `cwd`, `use_worktree`, `worktree_name`,
+    `model`, `reasoning_effort`, and `timeout`. Returns status='running' with a
+    `next_action` hint if any task is still running after the safe wait window.
+    """
+    if not isinstance(tasks, list) or not tasks:
+        return {"ok": False, "status": "error", "error": "tasks must be a non-empty list"}
+
+    prepared: list[dict[str, Any]] = []
+    for idx, item in enumerate(tasks):
+        if not isinstance(item, dict):
+            prepared.append({"name": f"task-{idx + 1}", "record": None, "error": "task item must be an object"})
+            continue
+        name = str(item.get("name") or item.get("worktree_name") or f"task-{idx + 1}")
+        prompt = str(item.get("prompt") or "").strip()
+        if not prompt:
+            prepared.append({"name": name, "record": None, "error": "Empty prompt in batch item"})
+            continue
+        task_cwd = str(item.get("cwd") or cwd)
+        use_wt = bool(item.get("use_worktree", True))
+        wt_name = item.get("worktree_name")
+        rec_model = item.get("model") or model
+        rec_effort = item.get("reasoning_effort") or reasoning_effort
+        rec_timeout = int(item.get("timeout", timeout_seconds))
+        rec_max_diff = int(item.get("max_diff_chars", max_diff_chars))
+        try:
+            record = await _prepare_task_record(
+                prompt,
+                task_cwd,
+                use_worktree=use_wt,
+                worktree_name=wt_name,
+                model=rec_model,
+            )
+        except Exception as exc:  # noqa: BLE001 - surface per-item failure without aborting the batch
+            prepared.append({"name": name, "record": None, "error": str(exc)})
+            continue
+        prepared.append(
+            {
+                "name": name,
+                "record": record,
+                "reasoning_effort": rec_effort,
+                "timeout_seconds": rec_timeout,
+                "max_diff_chars": rec_max_diff,
+            }
+        )
+
+    sem = asyncio.Semaphore(max(1, concurrency))
+
+    async def _launch(entry: dict[str, Any]) -> dict[str, Any]:
+        record = entry.get("record")
+        if record is None:
+            return entry
+        async with sem:
+            record._bg_task = asyncio.create_task(
+                _execute_task(
+                    record,
+                    reasoning_effort=entry["reasoning_effort"],
+                    permission_mode="bypass_permissions",
+                    resume_session_id=None,
+                    append_system_prompt=None,
+                    timeout_seconds=entry["timeout_seconds"],
+                    max_diff_chars=entry["max_diff_chars"],
+                )
+            )
+        return entry
+
+    entries = await asyncio.gather(*(_launch(e) for e in prepared))
+
+    bg_tasks = [e["record"]._bg_task for e in entries if e.get("record") and e["record"]._bg_task]
+    if bg_tasks:
+        capped_wait = max(1, min(wait_seconds, MAX_SAFE_WAIT_SECONDS))
+        gathered = asyncio.gather(*bg_tasks, return_exceptions=True)
+        try:
+            await asyncio.wait_for(asyncio.shield(gathered), timeout=capped_wait)
+        except asyncio.TimeoutError:
+            pass
+
+    results: list[dict[str, Any]] = []
+    task_ids: list[str] = []
+    completed = 0
+    running = 0
+    failed = 0
+    for e in entries:
+        record = e.get("record")
+        if record is None:
+            failed += 1
+            results.append({"name": e["name"], "status": "failed", "error": e.get("error")})
+            continue
+        task_ids.append(record.task_id)
+        summary = record.to_summary()
+        summary["name"] = e["name"]
+        results.append(summary)
+        if record.status == "completed":
+            completed += 1
+        elif record.status == "running":
+            running += 1
+        else:
+            failed += 1
+
+    if running:
+        status = "running"
+    elif failed:
+        status = "partial"
+    else:
+        status = "completed"
+
+    result: dict[str, Any] = {
+        "ok": status == "completed",
+        "status": status,
+        "total": len(entries),
+        "completed": completed,
+        "task_ids": task_ids,
+        "results": results,
+    }
+    if running:
+        running_ids = [
+            e["record"].task_id
+            for e in entries
+            if e.get("record") and e["record"].status == "running"
+        ]
+        result["next_action"] = (
+            f"{len(running_ids)} task(s) still running in the background. "
+            f"Call wait_qoder_task(task_id=<id>) for each of: {', '.join(running_ids)}"
+        )
+    return result
+
+
+@mcp.tool()
 async def get_qoder_task(task_id: str) -> dict[str, Any]:
     """Get the current status (including live turns/activity) or full result of a Qoder task."""
     record = _TASKS.get(task_id)
