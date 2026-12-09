@@ -180,27 +180,27 @@ def summarize_brain_transcripts(
             if cutoff is not None and file.stat().st_mtime < cutoff:
                 continue
             summary["conversations"] += 1
-            for line in file.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(obj, dict):
-                    continue
-                etype = obj.get("type")
-                if etype == "USER_INPUT":
-                    summary["user_messages"] += 1
-                    summary["estimated_brain_input_tokens"] += estimate_tokens(
-                        _to_text(obj.get("content"))
-                    )
-                elif etype == "PLANNER_RESPONSE":
-                    summary["brain_turns"] += 1
-                    summary["estimated_brain_output_tokens"] += estimate_tokens(
-                        _to_text(obj.get("content"))
-                    ) + estimate_tokens(_to_text(obj.get("thinking")))
+            with file.open("r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if '"USER_INPUT"' not in line and '"PLANNER_RESPONSE"' not in line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    etype = obj.get("type")
+                    if etype == "USER_INPUT":
+                        summary["user_messages"] += 1
+                        summary["estimated_brain_input_tokens"] += estimate_tokens(
+                            _to_text(obj.get("content"))
+                        )
+                    elif etype == "PLANNER_RESPONSE":
+                        summary["brain_turns"] += 1
+                        summary["estimated_brain_output_tokens"] += estimate_tokens(
+                            _to_text(obj.get("content"))
+                        ) + estimate_tokens(_to_text(obj.get("thinking")))
         except OSError:
             continue
 
@@ -237,28 +237,28 @@ def summarize_codex_sessions(
                 continue
             summary["sessions"] += 1
             last_token_count: dict[str, Any] | None = None
-            for line in file.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(obj, dict) or obj.get("type") != "event_msg":
-                    continue
-                payload = obj.get("payload")
-                if not isinstance(payload, dict):
-                    continue
-                ptype = payload.get("type")
-                if ptype == "task_complete":
-                    summary["tasks_completed"] += 1
-                elif ptype == "token_count":
-                    info = payload.get("info")
-                    if isinstance(info, dict) and isinstance(
-                        info.get("total_token_usage"), dict
-                    ):
-                        last_token_count = info["total_token_usage"]
+            with file.open("r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if '"token_count"' not in line and '"task_complete"' not in line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(obj, dict) or obj.get("type") != "event_msg":
+                        continue
+                    payload = obj.get("payload")
+                    if not isinstance(payload, dict):
+                        continue
+                    ptype = payload.get("type")
+                    if ptype == "task_complete":
+                        summary["tasks_completed"] += 1
+                    elif ptype == "token_count":
+                        info = payload.get("info")
+                        if isinstance(info, dict) and isinstance(
+                            info.get("total_token_usage"), dict
+                        ):
+                            last_token_count = info["total_token_usage"]
             if last_token_count:
                 summary["input_tokens"] += _to_int(last_token_count.get("input_tokens", 0))
                 summary["cached_input_tokens"] += _to_int(
