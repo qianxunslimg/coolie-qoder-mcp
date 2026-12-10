@@ -52,7 +52,7 @@ flowchart LR
     C -->|"单任务 (≤6 文件)"| R["coolie run<br/>独立 Worktree"]
     C -->|"大任务 (>6 文件 / 大 PR)"| BA["coolie batch<br/>单命令并发 2~4 路"]
 
-    R --> Q1["⚙️ qodercli (stream-json)<br/>DeepSeek-V4-Pro · high"]
+    R --> Q1["⚙️ qodercli (stream-json)<br/>Qwen4-Max · max"]
     BA --> Q2["⚙️ Worker A (Worktree / 只读)"]
     BA --> Q3["⚙️ Worker B (Worktree / 只读)"]
     BA --> Q4["⚙️ Worker C (测试 / 复现)"]
@@ -74,7 +74,7 @@ flowchart LR
 sequenceDiagram
     participant Brain as 🧠 主力大脑 (Antigravity)
     participant Coolie as 🧱 coolie batch / run
-    participant Qoder as ⚙️ qodercli (DeepSeek-V4-Pro)
+    participant Qoder as ⚙️ qodercli (Qwen4-Max)
 
     Brain->>Coolie: 1. 下发任务 Spec (后台执行，立即结束本轮)
     Note over Brain: 💤 大脑休眠：0 轮询 / 0 定时闹钟 / 0 额度消耗
@@ -132,8 +132,8 @@ coolie doctor
   "ok": true,
   "qodercli_bin": "/home/user/.local/bin/qodercli",
   "qodercli_version": "1.0.47",
-  "default_model": "DeepSeek-V4-Pro",
-  "default_reasoning_effort": "high",
+  "default_model": "Qwen4-Max",
+  "default_reasoning_effort": "max",
   "error": null
 }
 ```
@@ -151,7 +151,7 @@ coolie models
 ### 2. 单任务派发 (`coolie run`)
 
 ```bash
-# ✍️ 写代码模式：默认自动建隔离 worktree + DeepSeek-V4-Pro + high 推理
+# ✍️ 写代码模式：默认自动建隔离 worktree + Qwen4-Max + max 推理
 coolie run --cwd /path/to/repo --worktree-name feat-auth \
   "在 src/auth.py 实现 JWT 校验并补全单测，完成后运行 pytest 验证"
 
@@ -253,8 +253,8 @@ coolie stats --stats-file /path/to/stats.jsonl
       "command": "/abs/path/to/coolie-qoder-mcp/.venv/bin/coolie-mcp",
       "env": {
         "QODERCLI_BIN": "/home/user/.local/bin/qodercli",
-        "QODER_DEFAULT_MODEL": "DeepSeek-V4-Pro",
-        "QODER_DEFAULT_REASONING_EFFORT": "high"
+        "QODER_DEFAULT_MODEL": "Qwen4-Max",
+        "QODER_DEFAULT_REASONING_EFFORT": "max"
       }
     }
   }
@@ -309,7 +309,7 @@ coolie stats --stats-file /path/to/stats.jsonl
 ## Coolie (Qoder Worker) Auto-Delegation
 
 - **Handle directly**: pure Q&A, quick lookups, architecture planning, root-cause debugging, and small edits (1–2 files or ≤30 lines).
-- **Auto-delegate via `coolie` CLI (`DeepSeek-V4-Pro` + `high`)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
+- **Auto-delegate via `coolie` CLI (`Qwen4-Max` + `max`)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
 - **Rules**:
   1. Split >6 files or large PR reviews upfront into 2–4 subtasks via ONE `coolie batch --cwd <repo> --tasks-file <file>`.
   2. For a single focused task, run `coolie run --cwd <repo> --worktree-name <slug> "<spec>"` in background (`WaitMsBeforeAsync=500`).
