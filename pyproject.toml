@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "coolie-qoder-mcp"
+name = "ligong-qoder-mcp"
 version = "0.2.0"
-description = "Coolie (苦力) — Zero-polling CLI & MCP worker wrapper around qodercli with git worktree isolation."
+description = "Ligong (力工) — Zero-polling CLI & MCP worker wrapper around qodercli with git worktree isolation."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -13,8 +13,8 @@ dependencies = [
 ]
 
 [project.scripts]
-coolie = "coolie.cli:main"
-coolie-mcp = "coolie.server:main"
+ligong = "ligong.cli:main"
+ligong-mcp = "ligong.server:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/coolie"]
+packages = ["src/ligong"]

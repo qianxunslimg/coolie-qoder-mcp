@@ -4,16 +4,16 @@ import time
 import unittest
 from pathlib import Path
 
-from coolie.cli import build_parser
-from coolie.server import TaskRecord, _ingest_stream_line
-from coolie.stats import (
+from ligong.cli import build_parser
+from ligong.server import TaskRecord, _ingest_stream_line
+from ligong.stats import (
     estimate_tokens,
     format_stats_report,
     load_stats,
     record_task_stats,
     summarize_brain_transcripts,
     summarize_codex_sessions,
-    summarize_coolie_stats,
+    summarize_ligong_stats,
 )
 
 
@@ -64,7 +64,7 @@ class TestStatsLedger(unittest.TestCase):
             self.assertEqual(entries[0]["status"], "failed")
 
 
-class TestSummarizeCoolieStats(unittest.TestCase):
+class TestSummarizeLigongStats(unittest.TestCase):
     def test_summarize(self) -> None:
         entries = [
             {
@@ -101,7 +101,7 @@ class TestSummarizeCoolieStats(unittest.TestCase):
                 "context_usage_ratio": 0.0,
             },
         ]
-        s = summarize_coolie_stats(entries)
+        s = summarize_ligong_stats(entries)
         self.assertEqual(s["total_tasks"], 3)
         self.assertEqual(s["completed_tasks"], 1)
         self.assertEqual(s["failed_tasks"], 1)
@@ -183,7 +183,7 @@ class TestSummarizeBrainTranscripts(unittest.TestCase):
 
 class TestFormatStatsReport(unittest.TestCase):
     def test_report_with_and_without_brain(self) -> None:
-        coolie = summarize_coolie_stats(
+        ligong = summarize_ligong_stats(
             [
                 {
                     "status": "completed",
@@ -195,7 +195,7 @@ class TestFormatStatsReport(unittest.TestCase):
             ]
         )
         text = format_stats_report(
-            coolie,
+            ligong,
             brain_summary={
                 "conversations": 1,
                 "user_messages": 2,
@@ -209,13 +209,13 @@ class TestFormatStatsReport(unittest.TestCase):
         self.assertIn("Brain (Antigravity)", text)
         self.assertIn("estimates", text)
 
-        text2 = format_stats_report(coolie)
+        text2 = format_stats_report(ligong)
         self.assertNotIn("Brain (Antigravity)", text2)
 
     def test_report_with_codex(self) -> None:
-        coolie = summarize_coolie_stats([])
+        ligong = summarize_ligong_stats([])
         text = format_stats_report(
-            coolie,
+            ligong,
             codex_summary={
                 "sessions": 2,
                 "tasks_completed": 3,

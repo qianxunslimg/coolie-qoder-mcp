@@ -16,31 +16,31 @@ from .server import (
 QODER_WORKER_START = "<!-- QODER_WORKER_START -->"
 QODER_WORKER_END = "<!-- QODER_WORKER_END -->"
 
-COOLIE_MCP_START = "# COOLIE_MCP_START"
-COOLIE_MCP_END = "# COOLIE_MCP_END"
+LIGONG_MCP_START = "# LIGONG_MCP_START"
+LIGONG_MCP_END = "# LIGONG_MCP_END"
 
 SUPPORTED_BRAINS = ("antigravity", "codex", "claude")
 
 ANTIGRAVITY_GEMINI_RULE = """\
-## Coolie (Qoder Worker) Auto-Delegation
+## Ligong (Qoder Worker) Auto-Delegation
 
 - **Handle directly**: pure Q&A, quick lookups, architecture planning, root-cause debugging, and small edits (1–2 files or ≤30 lines).
-- **Auto-delegate via `coolie` CLI (`Qwen4-Max` + `max` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
-- **Rules to keep Coolie fast & prevent timeouts**:
-  1. **Pin exact paths in the spec**: always pass concrete target files + 1–2 reference/template files so Coolie finishes in ~15–20 turns instead of wandering the repo. Never ask Coolie to run heavy multi-minute C++/FFmpeg source builds—delegate code/recipe/test writing + fast checks only.
+- **Auto-delegate via `ligong` CLI (`Qwen4-Max` + `max` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
+- **Rules to keep Ligong fast & prevent timeouts**:
+  1. **Pin exact paths in the spec**: always pass concrete target files + 1–2 reference/template files so Ligong finishes in ~15–20 turns instead of wandering the repo. Never ask Ligong to run heavy multi-minute C++/FFmpeg source builds—delegate code/recipe/test writing + fast checks only.
   2. **Parallelize upfront**: for >6 files or large PR reviews, split into 2–4 focused subtasks via ONE background `run_command` (`WaitMsBeforeAsync=500`):
-     `coolie batch --cwd <repo> --tasks-file <file>`
+     `ligong batch --cwd <repo> --tasks-file <file>`
   3. **Single focused task**: run in background via `run_command` (`WaitMsBeforeAsync=500`):
-     `coolie run --cwd <repo> --worktree-name <slug> "<spec>"`
+     `ligong run --cwd <repo> --worktree-name <slug> "<spec>"`
   4. **ZERO polling & ZERO timers**: NEVER use `schedule` timers or polling loops — let OS background-task completion wake you ONCE.
-  5. **NEVER debug `coolie`/`qodercli`**: no `PONG` pings or log digging. On timeout with `session_id`, run `resume_hint` once to wrap up; if `turns_completed == 0`, handle directly.
-  6. **Land cleanly**: review `git_diff`, then `coolie merge` (or `coolie clean --force`).
+  5. **NEVER debug `ligong`/`qodercli`**: no `PONG` pings or log digging. On timeout with `session_id`, run `resume_hint` once to wrap up; if `turns_completed == 0`, handle directly.
+  6. **Land cleanly**: review `git_diff`, then `ligong merge` (or `ligong clean --force`).
 """
 
 ANTIGRAVITY_SKILL = """\
 ---
 name: qoder-worker
-description: Delegate heavy coding, refactoring, testing, and review work to the local qodercli worker via the zero-polling `coolie` CLI.
+description: Delegate heavy coding, refactoring, testing, and review work to the local qodercli worker via the zero-polling `ligong` CLI.
 ---
 
 # qoder-worker
@@ -53,34 +53,34 @@ Hand off large or repetitive coding tasks to the local `qodercli` worker (`Qwen4
 
 ## How to delegate
 1. Single focused task — run in the background via `run_command` with `WaitMsBeforeAsync=500`:
-   `coolie run --cwd <repo> --worktree-name <slug> "<spec>"`
-2. >6 files / large PR — write a tasks JSON, then run ONE `coolie batch --cwd <repo> --tasks-file <file>`.
-3. Review the returned `git_diff`, then `coolie merge` (or `coolie clean --force`).
+   `ligong run --cwd <repo> --worktree-name <slug> "<spec>"`
+2. >6 files / large PR — write a tasks JSON, then run ONE `ligong batch --cwd <repo> --tasks-file <file>`.
+3. Review the returned `git_diff`, then `ligong merge` (or `ligong clean --force`).
 
 ## Rules
 - Handle directly: Q&A, quick lookups, planning, root-cause debugging, small edits (1–2 files / ≤30 lines).
 - NEVER use `schedule` timers or poll — wait for the OS process-exit wakeup.
-- NEVER debug `coolie` / `qodercli`.
+- NEVER debug `ligong` / `qodercli`.
 """
 
 CODEX_AGENTS_RULE = """\
-## Coolie (Qoder Worker) Auto-Delegation
+## Ligong (Qoder Worker) Auto-Delegation
 
 - **Handle directly**: pure Q&A, quick lookups, architecture planning, root-cause debugging, and small edits (1–2 files or ≤30 lines).
-- **Auto-delegate to `coolie` CLI (`Qwen4-Max` + `max` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
+- **Auto-delegate to `ligong` CLI (`Qwen4-Max` + `max` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
 - **Prevent timeouts & wasted turns**:
-  - Always include **exact target files + 1–2 reference/template files** in the spec so Coolie finishes in ~15–20 turns instead of wandering the repo.
-  - Keep Coolie focused on **code/recipe/test writing + fast syntax/unit checks**; do NOT delegate heavy multi-minute C++/FFmpeg source builds or large downloads to Coolie.
-- **Parallelize** >6 files or large PRs upfront via ONE `coolie batch --cwd <repo> --tasks-file <file>` call (use a generous shell timeout ≥900s).
-- **Single focused task**: `coolie run --cwd <repo> --worktree-name <slug> "<spec>"`.
-- **MCP fallback**: if the shell sandbox blocks network/worktree access and `coolie` MCP tools are available, fall back to `dispatch_to_qoder` / `run_qoder_batch` / `wait_qoder_task` / `merge_qoder_worktree`.
-- **Never waste turns debugging** `coolie` / `qodercli` (`PONG` probes or logs); on timeout use `resume_hint` once if `session_id` is present, or handle directly if `turns_completed == 0`.
+  - Always include **exact target files + 1–2 reference/template files** in the spec so Ligong finishes in ~15–20 turns instead of wandering the repo.
+  - Keep Ligong focused on **code/recipe/test writing + fast syntax/unit checks**; do NOT delegate heavy multi-minute C++/FFmpeg source builds or large downloads to Ligong.
+- **Parallelize** >6 files or large PRs upfront via ONE `ligong batch --cwd <repo> --tasks-file <file>` call (use a generous shell timeout ≥900s).
+- **Single focused task**: `ligong run --cwd <repo> --worktree-name <slug> "<spec>"`.
+- **MCP fallback**: if the shell sandbox blocks network/worktree access and `ligong` MCP tools are available, fall back to `dispatch_to_qoder` / `run_qoder_batch` / `wait_qoder_task` / `merge_qoder_worktree`.
+- **Never waste turns debugging** `ligong` / `qodercli` (`PONG` probes or logs); on timeout use `resume_hint` once if `session_id` is present, or handle directly if `turns_completed == 0`.
 """
 
 CODEX_SKILL = """\
 ---
 name: qoder-worker
-description: Delegate heavy coding, refactoring, testing, and review work to the local qodercli worker via the zero-polling `coolie` CLI.
+description: Delegate heavy coding, refactoring, testing, and review work to the local qodercli worker via the zero-polling `ligong` CLI.
 ---
 
 # qoder-worker
@@ -93,28 +93,28 @@ Hand off large or repetitive coding tasks to the local `qodercli` worker (`Qwen4
 
 ## How to delegate
 1. Single focused task:
-   `coolie run --cwd <repo> --worktree-name <slug> "<spec>"`
+   `ligong run --cwd <repo> --worktree-name <slug> "<spec>"`
 2. >6 files / large PR — write a tasks JSON, then run ONE:
-   `coolie batch --cwd <repo> --tasks-file <file>` (shell timeout ≥600s)
-3. Review the returned `git_diff`, then `coolie merge` (or `coolie clean --force`).
+   `ligong batch --cwd <repo> --tasks-file <file>` (shell timeout ≥600s)
+3. Review the returned `git_diff`, then `ligong merge` (or `ligong clean --force`).
 
 ## MCP fallback
-If the shell sandbox blocks network/worktree access and `coolie` MCP tools are available, use `dispatch_to_qoder` / `run_qoder_batch` / `wait_qoder_task` / `merge_qoder_worktree`.
+If the shell sandbox blocks network/worktree access and `ligong` MCP tools are available, use `dispatch_to_qoder` / `run_qoder_batch` / `wait_qoder_task` / `merge_qoder_worktree`.
 
 ## Rules
 - Handle directly: Q&A, quick lookups, planning, root-cause debugging, small edits (1–2 files / ≤30 lines).
-- NEVER debug `coolie` / `qodercli` (`PONG` probes or logs); on timeout use `resume_hint` once if `session_id` is present, or handle directly if `turns_completed == 0`.
+- NEVER debug `ligong` / `qodercli` (`PONG` probes or logs); on timeout use `resume_hint` once if `session_id` is present, or handle directly if `turns_completed == 0`.
 """
 
 CLAUDE_RULE = """\
-## Coolie (Qoder Worker) Delegation
+## Ligong (Qoder Worker) Delegation
 
 - **Handle directly**: pure Q&A, quick lookups, architecture planning, root-cause debugging, and small edits (1–2 files or ≤30 lines).
-- **Delegate to `coolie` CLI (`Qwen4-Max` + `max` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
-- **Parallelize** >6 files or large PRs upfront via ONE `coolie batch --cwd <repo> --tasks-file <file>` (generous shell timeout ≥600s).
-- **Single focused task**: `coolie run --cwd <repo> --worktree-name <slug> "<spec>"`.
-- **MCP fallback**: if the shell sandbox blocks worktree/network access and `coolie` MCP tools are available, use `dispatch_to_qoder` / `run_qoder_batch` / `wait_qoder_task` / `merge_qoder_worktree`.
-- Review the returned `git_diff`, then `coolie merge` (or `coolie clean --force`).
+- **Delegate to `ligong` CLI (`Qwen4-Max` + `max` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
+- **Parallelize** >6 files or large PRs upfront via ONE `ligong batch --cwd <repo> --tasks-file <file>` (generous shell timeout ≥600s).
+- **Single focused task**: `ligong run --cwd <repo> --worktree-name <slug> "<spec>"`.
+- **MCP fallback**: if the shell sandbox blocks worktree/network access and `ligong` MCP tools are available, use `dispatch_to_qoder` / `run_qoder_batch` / `wait_qoder_task` / `merge_qoder_worktree`.
+- Review the returned `git_diff`, then `ligong merge` (or `ligong clean --force`).
 """
 
 
@@ -200,50 +200,50 @@ def _write_skill(path: Path, content: str, dry_run: bool) -> dict[str, Any]:
 
 def upsert_codex_mcp_toml(
     config_path: Path,
-    coolie_mcp_bin: str,
+    ligong_mcp_bin: str,
     qoder_bin: str,
     default_model: str,
     default_effort: str,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Idempotently add/update the coolie MCP server block in a Codex config.toml."""
+    """Idempotently add/update the ligong MCP server block in a Codex config.toml."""
     config_path = Path(config_path)
     existing = config_path.read_text(encoding="utf-8") if config_path.exists() else ""
 
-    managed = _extract_delimited(existing, COOLIE_MCP_START, COOLIE_MCP_END)
+    managed = _extract_delimited(existing, LIGONG_MCP_START, LIGONG_MCP_END)
     outside = existing.replace(managed, "", 1) if managed else existing
-    if re.search(r"^\s*\[mcp_servers\.coolie\]\s*$", outside, re.MULTILINE):
+    if re.search(r"^\s*\[mcp_servers\.ligong\]\s*$", outside, re.MULTILINE):
         return {
             "path": str(config_path),
             "action": "skipped",
             "written": False,
             "dry_run": dry_run,
-            "reason": "[mcp_servers.coolie] already defined outside the managed block",
+            "reason": "[mcp_servers.ligong] already defined outside the managed block",
         }
 
     block = (
-        "[mcp_servers.coolie]\n"
-        f'command = "{coolie_mcp_bin}"\n'
+        "[mcp_servers.ligong]\n"
+        f'command = "{ligong_mcp_bin}"\n'
         "\n"
-        "[mcp_servers.coolie.env]\n"
+        "[mcp_servers.ligong.env]\n"
         f'QODERCLI_BIN = "{qoder_bin}"\n'
         f'QODER_DEFAULT_MODEL = "{default_model}"\n'
         f'QODER_DEFAULT_REASONING_EFFORT = "{default_effort}"\n'
     )
-    return _upsert_delimited_block(config_path, block, COOLIE_MCP_START, COOLIE_MCP_END, dry_run)
+    return _upsert_delimited_block(config_path, block, LIGONG_MCP_START, LIGONG_MCP_END, dry_run)
 
 
-def _resolve_coolie_mcp_bin() -> str:
-    found = shutil.which("coolie-mcp")
+def _resolve_ligong_mcp_bin() -> str:
+    found = shutil.which("ligong-mcp")
     if found:
         return found
-    coolie = shutil.which("coolie")
-    if coolie:
-        for base in (Path(coolie).resolve().parent, Path(coolie).parent):
-            sibling = base / "coolie-mcp"
+    ligong = shutil.which("ligong")
+    if ligong:
+        for base in (Path(ligong).resolve().parent, Path(ligong).parent):
+            sibling = base / "ligong-mcp"
             if sibling.exists():
                 return str(sibling)
-    return "coolie-mcp"
+    return "ligong-mcp"
 
 
 def setup_brain(
@@ -262,7 +262,7 @@ def setup_brain(
     home = Path(home_dir).expanduser() if home_dir is not None else Path.home()
 
     qoder_bin = _resolve_qoder_bin()
-    coolie_mcp_bin = _resolve_coolie_mcp_bin()
+    ligong_mcp_bin = _resolve_ligong_mcp_bin()
     default_model = _resolve_model(None) or DEFAULT_MODEL_FALLBACK
     default_effort = _resolve_reasoning_effort(None) or DEFAULT_REASONING_EFFORT_FALLBACK
 
@@ -296,7 +296,7 @@ def setup_brain(
             files.append(
                 upsert_codex_mcp_toml(
                     home / ".codex" / "config.toml",
-                    coolie_mcp_bin,
+                    ligong_mcp_bin,
                     qoder_bin,
                     default_model,
                     default_effort,

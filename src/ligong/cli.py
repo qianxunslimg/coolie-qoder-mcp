@@ -25,7 +25,7 @@ from .stats import (
     load_stats,
     summarize_brain_transcripts,
     summarize_codex_sessions,
-    summarize_coolie_stats,
+    summarize_ligong_stats,
 )
 
 
@@ -195,7 +195,7 @@ async def _cmd_doctor(_args: argparse.Namespace) -> int:
 async def _cmd_stats(args: argparse.Namespace) -> int:
     stats_file = Path(args.stats_file) if args.stats_file else None
     entries = load_stats(days=args.days, stats_file=stats_file)
-    coolie_summary = summarize_coolie_stats(entries)
+    ligong_summary = summarize_ligong_stats(entries)
 
     brain = args.brain
     if getattr(args, "no_brain", False):
@@ -209,14 +209,14 @@ async def _cmd_stats(args: argparse.Namespace) -> int:
         codex_summary = summarize_codex_sessions(days=args.days)
 
     if args.json:
-        data: dict[str, Any] = {"coolie": coolie_summary}
+        data: dict[str, Any] = {"ligong": ligong_summary}
         if brain_summary is not None:
             data["brain"] = brain_summary
         if codex_summary is not None:
             data["codex"] = codex_summary
         _print_json(data)
     else:
-        print(format_stats_report(coolie_summary, brain_summary, codex_summary))
+        print(format_stats_report(ligong_summary, brain_summary, codex_summary))
     return 0
 
 
@@ -232,9 +232,9 @@ async def _cmd_setup(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="coolie",
+        prog="ligong",
         description=(
-            "Coolie (苦力) — Zero-polling, stream-tracked CLI wrapper for qodercli with git worktree isolation. "
+            "Ligong (力工) — Zero-polling, stream-tracked CLI wrapper for qodercli with git worktree isolation. "
             f"Defaults: model={DEFAULT_MODEL_FALLBACK}, reasoning_effort={DEFAULT_REASONING_EFFORT_FALLBACK}."
         ),
     )
@@ -251,7 +251,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--timeout", type=int, default=900, help="Hard timeout in seconds per task (default: 900).")
         p.add_argument("--max-diff-chars", type=int, default=25000, help="Max git diff chars in output (default: 25000).")
 
-    # coolie run
+    # ligong run
     p_run = sub.add_parser("run", help="Run one task via qodercli and emit structured JSON + git diff.")
     add_common_exec_flags(p_run)
     p_run.add_argument("--worktree-name", default=None, help="Custom suffix for worktree dir and branch.")
@@ -259,7 +259,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("-f", "--prompt-file", default=None, help="Read task prompt from a file.")
     p_run.add_argument("prompt", nargs="*", help="Task prompt (or pipe via stdin / --prompt-file).")
 
-    # coolie batch
+    # ligong batch
     p_batch = sub.add_parser(
         "batch",
         help="Run multiple subtasks in parallel inside one process (1 single wakeup when all finish).",
@@ -268,7 +268,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_batch.add_argument("--tasks-file", required=True, help="JSON file containing a list of {name, prompt, ...} tasks.")
     p_batch.add_argument("--concurrency", type=int, default=4, help="Max parallel qodercli workers (default: 4).")
 
-    # coolie merge
+    # ligong merge
     p_merge = sub.add_parser("merge", help="Commit worktree changes, merge branch into main repo, and clean up.")
     p_merge.add_argument("--repo", required=True, help="Path to main git repository.")
     p_merge.add_argument("--worktree", required=True, help="Path to the task worktree.")
@@ -276,30 +276,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_merge.add_argument("-m", "--message", default=None, help="Commit / merge message.")
     p_merge.add_argument("--no-cleanup", action="store_true", help="Keep worktree and branch after merge.")
 
-    # coolie clean
+    # ligong clean
     p_clean = sub.add_parser("clean", help="Remove a task worktree (and optionally delete its branch).")
     p_clean.add_argument("--repo", required=True, help="Path to main git repository.")
     p_clean.add_argument("--worktree", required=True, help="Path to the task worktree.")
     p_clean.add_argument("--branch", default=None, help="Optional branch name to delete.")
     p_clean.add_argument("--force", action="store_true", help="Force removal even with uncommitted changes.")
 
-    # coolie models / doctor
+    # ligong models / doctor
     sub.add_parser("models", help="List available Qoder CLI models.")
-    sub.add_parser("doctor", help="Quick health check for qodercli and coolie defaults.")
+    sub.add_parser("doctor", help="Quick health check for qodercli and ligong defaults.")
 
-    # coolie setup
+    # ligong setup
     p_setup = sub.add_parser(
         "setup",
-        help="Install/refresh the Coolie worker rules for a Brain (antigravity/codex/claude).",
+        help="Install/refresh the Ligong worker rules for a Brain (antigravity/codex/claude).",
     )
     p_setup.add_argument("brain", choices=["antigravity", "codex", "claude"], help="Target brain to configure.")
-    p_setup.add_argument("--with-mcp", action="store_true", help="Also configure the coolie MCP server (codex).")
+    p_setup.add_argument("--with-mcp", action="store_true", help="Also configure the ligong MCP server (codex).")
     p_setup.add_argument("--dry-run", action="store_true", help="Preview changes without writing any files.")
 
-    # coolie stats
+    # ligong stats
     p_stats = sub.add_parser(
         "stats",
-        help="Show token & workload telemetry for coolie tasks and Brain transcripts.",
+        help="Show token & workload telemetry for ligong tasks and Brain transcripts.",
     )
     p_stats.add_argument("--days", type=int, default=None, help="Only include entries from the last N days.")
     p_stats.add_argument("--json", action="store_true", help="Emit JSON instead of a human-readable report.")

@@ -2,9 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from coolie.setup import (
-    COOLIE_MCP_END,
-    COOLIE_MCP_START,
+from ligong.setup import (
+    LIGONG_MCP_END,
+    LIGONG_MCP_START,
     QODER_WORKER_END,
     QODER_WORKER_START,
     setup_brain,
@@ -57,35 +57,35 @@ class TestUpsertCodexMcpToml(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             cfg = Path(d) / "config.toml"
             cfg.write_text(
-                '[mcp_servers.coolie]\ncommand = "existing"\n', encoding="utf-8"
+                '[mcp_servers.ligong]\ncommand = "existing"\n', encoding="utf-8"
             )
             res = upsert_codex_mcp_toml(
-                cfg, "/bin/coolie-mcp", "/bin/qodercli", "M", "high"
+                cfg, "/bin/ligong-mcp", "/bin/qodercli", "M", "high"
             )
             self.assertEqual(res["action"], "skipped")
             self.assertFalse(res["written"])
-            self.assertNotIn(COOLIE_MCP_START, cfg.read_text(encoding="utf-8"))
+            self.assertNotIn(LIGONG_MCP_START, cfg.read_text(encoding="utf-8"))
 
     def test_idempotent_update(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             cfg = Path(d) / "config.toml"
             res = upsert_codex_mcp_toml(
-                cfg, "/bin/coolie-mcp", "/bin/qodercli", "M", "high"
+                cfg, "/bin/ligong-mcp", "/bin/qodercli", "M", "high"
             )
             self.assertEqual(res["action"], "inserted")
             content = cfg.read_text(encoding="utf-8")
-            self.assertIn(COOLIE_MCP_START, content)
-            self.assertIn("[mcp_servers.coolie]", content)
+            self.assertIn(LIGONG_MCP_START, content)
+            self.assertIn("[mcp_servers.ligong]", content)
             self.assertIn("QODERCLI_BIN", content)
 
             res2 = upsert_codex_mcp_toml(
-                cfg, "/opt/coolie-mcp", "/bin/qodercli", "M", "high"
+                cfg, "/opt/ligong-mcp", "/bin/qodercli", "M", "high"
             )
             self.assertEqual(res2["action"], "replaced")
             content2 = cfg.read_text(encoding="utf-8")
-            self.assertIn("/opt/coolie-mcp", content2)
-            self.assertEqual(content2.count(COOLIE_MCP_START), 1)
-            self.assertEqual(content2.count(COOLIE_MCP_END), 1)
+            self.assertIn("/opt/ligong-mcp", content2)
+            self.assertEqual(content2.count(LIGONG_MCP_START), 1)
+            self.assertEqual(content2.count(LIGONG_MCP_END), 1)
 
 
 class TestSetupBrain(unittest.TestCase):
@@ -100,9 +100,9 @@ class TestSetupBrain(unittest.TestCase):
             self.assertTrue(skill.exists())
             content = gemini.read_text(encoding="utf-8")
             self.assertIn("WaitMsBeforeAsync=500", content)
-            self.assertIn("coolie run", content)
-            self.assertIn("coolie batch", content)
-            self.assertIn("coolie merge", content)
+            self.assertIn("ligong run", content)
+            self.assertIn("ligong batch", content)
+            self.assertIn("ligong merge", content)
             self.assertIn(QODER_WORKER_START, content)
             self.assertIn("qoder-worker", skill.read_text(encoding="utf-8"))
 
@@ -118,15 +118,15 @@ class TestSetupBrain(unittest.TestCase):
             self.assertTrue(skill.exists())
             self.assertTrue(cfg.exists())
             acontent = agents.read_text(encoding="utf-8")
-            self.assertIn("coolie batch --cwd <repo> --tasks-file <file>", acontent)
+            self.assertIn("ligong batch --cwd <repo> --tasks-file <file>", acontent)
             self.assertIn("run_qoder_batch", acontent)
             self.assertIn("dispatch_to_qoder", acontent)
             self.assertIn("resume_hint", acontent)
             ccontent = cfg.read_text(encoding="utf-8")
-            self.assertIn("[mcp_servers.coolie]", ccontent)
+            self.assertIn("[mcp_servers.ligong]", ccontent)
             self.assertIn("QODERCLI_BIN", ccontent)
-            self.assertIn(COOLIE_MCP_START, ccontent)
-            self.assertIn(COOLIE_MCP_END, ccontent)
+            self.assertIn(LIGONG_MCP_START, ccontent)
+            self.assertIn(LIGONG_MCP_END, ccontent)
 
     def test_claude(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -136,7 +136,7 @@ class TestSetupBrain(unittest.TestCase):
             claude = home / ".claude" / "CLAUDE.md"
             self.assertTrue(claude.exists())
             self.assertIn(
-                "Coolie (Qoder Worker) Delegation", claude.read_text(encoding="utf-8")
+                "Ligong (Qoder Worker) Delegation", claude.read_text(encoding="utf-8")
             )
 
     def test_dry_run_no_writes(self) -> None:

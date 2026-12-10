@@ -25,7 +25,7 @@ from .git_ops import (
 from .stats import estimate_tokens, record_task_stats
 
 MCP_INSTRUCTIONS = (
-    "Use coolie-qoder-mcp to delegate coding/review tasks to local qodercli in isolated git worktrees. "
+    "Use ligong-qoder-mcp to delegate coding/review tasks to local qodercli in isolated git worktrees. "
     "Workflow: (1) Call dispatch_to_qoder with a clear, scoped spec (target files, interfaces, test command). "
     "It waits up to wait_seconds (default 120s) to avoid MCP client timeouts; if still running, it continues "
     "in the background and returns status='running' with live turns_completed and last_activity. "
@@ -34,7 +34,7 @@ MCP_INSTRUCTIONS = (
     "or cleanup_qoder_worktree to discard."
 )
 
-mcp = MCPServer("coolie-qoder-mcp", instructions=MCP_INSTRUCTIONS)
+mcp = MCPServer("ligong-qoder-mcp", instructions=MCP_INSTRUCTIONS)
 
 MAX_SAFE_WAIT_SECONDS = 150
 DEFAULT_MODEL_FALLBACK = "Qwen4-Max"
@@ -130,7 +130,7 @@ class TaskRecord:
                 data["partial_text"] = self.last_assistant_text
             if self.session_id:
                 data["resume_hint"] = (
-                    f"coolie run --cwd {self.exec_cwd} --no-worktree "
+                    f"ligong run --cwd {self.exec_cwd} --no-worktree "
                     f"-r {self.session_id} 'Wrap up and output the final concise report now.'"
                 )
         return data

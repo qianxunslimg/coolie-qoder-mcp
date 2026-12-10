@@ -12,8 +12,8 @@ CONTEXT_WINDOW_TOKENS = 128000
 def _default_stats_file() -> Path:
     return Path(
         os.environ.get(
-            "COOLIE_STATS_FILE",
-            str(Path.home() / ".cache" / "coolie" / "stats.jsonl"),
+            "LIGONG_STATS_FILE",
+            str(Path.home() / ".cache" / "ligong" / "stats.jsonl"),
         )
     )
 
@@ -78,7 +78,7 @@ def load_stats(days: int | None = None, stats_file: Path | None = None) -> list[
     return entries
 
 
-def summarize_coolie_stats(entries: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize_ligong_stats(entries: list[dict[str, Any]]) -> dict[str, Any]:
     summary: dict[str, Any] = {
         "total_tasks": len(entries),
         "completed_tasks": 0,
@@ -276,43 +276,43 @@ def summarize_codex_sessions(
 
 
 def format_stats_report(
-    coolie_summary: dict[str, Any],
+    ligong_summary: dict[str, Any],
     brain_summary: dict[str, Any] | None = None,
     codex_summary: dict[str, Any] | None = None,
 ) -> str:
     lines: list[str] = []
-    lines.append("Coolie (qodercli) Token & Workload Telemetry")
+    lines.append("Ligong (qodercli) Token & Workload Telemetry")
     lines.append("=" * 62)
     lines.append(
-        f"  Tasks                : {coolie_summary.get('total_tasks', 0)} "
-        f"(completed={coolie_summary.get('completed_tasks', 0)}, "
-        f"failed={coolie_summary.get('failed_tasks', 0)}, "
-        f"timeout={coolie_summary.get('timeout_tasks', 0)})"
+        f"  Tasks                : {ligong_summary.get('total_tasks', 0)} "
+        f"(completed={ligong_summary.get('completed_tasks', 0)}, "
+        f"failed={ligong_summary.get('failed_tasks', 0)}, "
+        f"timeout={ligong_summary.get('timeout_tasks', 0)})"
     )
-    lines.append(f"  Turns                : {coolie_summary.get('total_turns', 0)}")
+    lines.append(f"  Turns                : {ligong_summary.get('total_turns', 0)}")
     lines.append(
-        f"  Wall-clock duration  : {coolie_summary.get('total_duration_seconds', 0):.2f}s"
+        f"  Wall-clock duration  : {ligong_summary.get('total_duration_seconds', 0):.2f}s"
     )
-    lines.append(f"  API time             : {coolie_summary.get('total_api_ms', 0)} ms")
+    lines.append(f"  API time             : {ligong_summary.get('total_api_ms', 0)} ms")
     lines.append("-" * 62)
     lines.append("  Tokens")
     lines.append(
-        f"    Reported input     : {coolie_summary.get('reported_input_tokens', 0):,}"
+        f"    Reported input     : {ligong_summary.get('reported_input_tokens', 0):,}"
     )
     lines.append(
-        f"    Reported output    : {coolie_summary.get('reported_output_tokens', 0):,}"
+        f"    Reported output    : {ligong_summary.get('reported_output_tokens', 0):,}"
     )
     lines.append(
-        f"    Estimated prompt   : {coolie_summary.get('estimated_prompt_tokens', 0):,}"
+        f"    Estimated prompt   : {ligong_summary.get('estimated_prompt_tokens', 0):,}"
     )
     lines.append(
-        f"    Estimated output   : {coolie_summary.get('estimated_output_tokens', 0):,}"
+        f"    Estimated output   : {ligong_summary.get('estimated_output_tokens', 0):,}"
     )
     lines.append(
-        f"    Estimated context  : {coolie_summary.get('estimated_context_tokens', 0):,}"
+        f"    Estimated context  : {ligong_summary.get('estimated_context_tokens', 0):,}"
     )
     lines.append("-" * 62)
-    by_model = coolie_summary.get("by_model") or {}
+    by_model = ligong_summary.get("by_model") or {}
     if by_model:
         lines.append("  Per-model breakdown")
         lines.append(
@@ -358,5 +358,5 @@ def format_stats_report(
         )
 
     lines.append("=" * 62)
-    lines.append("Note: enterprise qodercli zeroes exact billing tokens; Coolie figures are estimates, Codex tokens are exact.")
+    lines.append("Note: enterprise qodercli zeroes exact billing tokens; Ligong figures are estimates, Codex tokens are exact.")
     return "\n".join(lines)

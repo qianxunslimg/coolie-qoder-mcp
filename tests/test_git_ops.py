@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from coolie import git_ops
-from coolie.git_ops import (
+from ligong import git_ops
+from ligong.git_ops import (
     collect_git_changes,
     create_worktree,
     merge_worktree_branch,

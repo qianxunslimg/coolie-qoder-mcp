@@ -2,8 +2,8 @@ import os
 import unittest
 from unittest import mock
 
-from coolie.cli import build_parser
-from coolie.server import (
+from ligong.cli import build_parser
+from ligong.server import (
     DEFAULT_MODEL_FALLBACK,
     DEFAULT_REASONING_EFFORT_FALLBACK,
     TaskRecord,
