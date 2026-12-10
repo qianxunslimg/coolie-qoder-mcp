@@ -8,7 +8,7 @@
 [![MCP](https://img.shields.io/badge/MCP-2.x-6B4FBB?logo=anthropic&logoColor=white)](https://modelcontextprotocol.io/)
 [![uv](https://img.shields.io/badge/Package_Manager-uv-DE5FE9?logo=astral&logoColor=white)](https://docs.astral.sh/uv/)
 [![Zero Polling](https://img.shields.io/badge/Orchestration-Zero_Polling-10B981)](#-为什么需要-coolie)
-[![Default Model](https://img.shields.io/badge/Default-DeepSeek--V4--Pro_(high)-2563EB)](#-环境变量)
+[![Default Model](https://img.shields.io/badge/Default-Qwen4--Max_(max)-2563EB)](#-环境变量)
 
 [核心痛点](#-为什么需要-coolie) •
 [架构流程](#-架构与工作流) •
@@ -325,8 +325,8 @@ coolie stats --stats-file /path/to/stats.jsonl
 
 | 变量名 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `QODER_DEFAULT_MODEL` | `DeepSeek-V4-Pro` | 默认调用的 Qoder 模型（显式传 `-m` 可覆盖） |
-| `QODER_DEFAULT_REASONING_EFFORT` | `high` | 默认思考深度（如 `low` / `medium` / `high`，置空则不传） |
+| `QODER_DEFAULT_MODEL` | `Qwen4-Max` | 默认调用的 Qoder 模型（显式传 `-m` 可覆盖） |
+| `QODER_DEFAULT_REASONING_EFFORT` | `max` | 默认思考深度（如 `low` / `medium` / `high` / `xhigh` / `max`，置空则不传） |
 | `QODERCLI_BIN` | 自动探测 `PATH` / `~/.local/bin/qodercli` | 自定义 `qodercli` 可执行文件路径 |
 | `QODER_MCP_WORKTREE_ROOT` | `~/.cache/qoder-mcp/worktrees` | 隔离 worktree 的统一存放根目录 |
 

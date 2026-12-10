@@ -25,7 +25,7 @@ ANTIGRAVITY_GEMINI_RULE = """\
 ## Coolie (Qoder Worker) Auto-Delegation
 
 - **Handle directly**: pure Q&A, quick lookups, architecture planning, root-cause debugging, and small edits (1–2 files or ≤30 lines).
-- **Auto-delegate via `coolie` CLI (`DeepSeek-V4-Pro` + `high` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
+- **Auto-delegate via `coolie` CLI (`Qwen4-Max` + `max` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
 - **Rules to keep Coolie fast & prevent timeouts**:
   1. **Pin exact paths in the spec**: always pass concrete target files + 1–2 reference/template files so Coolie finishes in ~15–20 turns instead of wandering the repo. Never ask Coolie to run heavy multi-minute C++/FFmpeg source builds—delegate code/recipe/test writing + fast checks only.
   2. **Parallelize upfront**: for >6 files or large PR reviews, split into 2–4 focused subtasks via ONE background `run_command` (`WaitMsBeforeAsync=500`):
@@ -45,7 +45,7 @@ description: Delegate heavy coding, refactoring, testing, and review work to the
 
 # qoder-worker
 
-Hand off large or repetitive coding tasks to the local `qodercli` worker (`DeepSeek-V4-Pro` + `high` reasoning) without burning your own context.
+Hand off large or repetitive coding tasks to the local `qodercli` worker (`Qwen4-Max` + `max` reasoning) without burning your own context.
 
 ## When to use
 - New features, multi-file refactoring, test suites, batch edits, and PR reviews.
@@ -67,7 +67,7 @@ CODEX_AGENTS_RULE = """\
 ## Coolie (Qoder Worker) Auto-Delegation
 
 - **Handle directly**: pure Q&A, quick lookups, architecture planning, root-cause debugging, and small edits (1–2 files or ≤30 lines).
-- **Auto-delegate to `coolie` CLI (`DeepSeek-V4-Pro` + `high` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
+- **Auto-delegate to `coolie` CLI (`Qwen4-Max` + `max` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
 - **Prevent timeouts & wasted turns**:
   - Always include **exact target files + 1–2 reference/template files** in the spec so Coolie finishes in ~15–20 turns instead of wandering the repo.
   - Keep Coolie focused on **code/recipe/test writing + fast syntax/unit checks**; do NOT delegate heavy multi-minute C++/FFmpeg source builds or large downloads to Coolie.
@@ -85,7 +85,7 @@ description: Delegate heavy coding, refactoring, testing, and review work to the
 
 # qoder-worker
 
-Hand off large or repetitive coding tasks to the local `qodercli` worker (`DeepSeek-V4-Pro` + `high` reasoning) without burning your own context.
+Hand off large or repetitive coding tasks to the local `qodercli` worker (`Qwen4-Max` + `max` reasoning) without burning your own context.
 
 ## When to use
 - New features, multi-file refactoring, test suites, batch edits, and PR reviews.
@@ -110,7 +110,7 @@ CLAUDE_RULE = """\
 ## Coolie (Qoder Worker) Delegation
 
 - **Handle directly**: pure Q&A, quick lookups, architecture planning, root-cause debugging, and small edits (1–2 files or ≤30 lines).
-- **Delegate to `coolie` CLI (`DeepSeek-V4-Pro` + `high` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
+- **Delegate to `coolie` CLI (`Qwen4-Max` + `max` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
 - **Parallelize** >6 files or large PRs upfront via ONE `coolie batch --cwd <repo> --tasks-file <file>` (generous shell timeout ≥600s).
 - **Single focused task**: `coolie run --cwd <repo> --worktree-name <slug> "<spec>"`.
 - **MCP fallback**: if the shell sandbox blocks worktree/network access and `coolie` MCP tools are available, use `dispatch_to_qoder` / `run_qoder_batch` / `wait_qoder_task` / `merge_qoder_worktree`.

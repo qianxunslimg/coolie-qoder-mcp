@@ -23,9 +23,9 @@ class TestQoderMcpServer(unittest.TestCase):
         self.assertTrue(len(_sanitize_slug("   ")) > 0)
 
     def test_resolve_model(self) -> None:
-        with mock.patch.dict(os.environ, {"QODER_DEFAULT_MODEL": "Qwen4-Max"}):
-            self.assertEqual(_resolve_model(None), "Qwen4-Max")
-            self.assertEqual(_resolve_model(""), "Qwen4-Max")
+        with mock.patch.dict(os.environ, {"QODER_DEFAULT_MODEL": "DeepSeek-V4-Pro"}):
+            self.assertEqual(_resolve_model(None), "DeepSeek-V4-Pro")
+            self.assertEqual(_resolve_model(""), "DeepSeek-V4-Pro")
             self.assertEqual(_resolve_model("MiniMax-M4"), "MiniMax-M4")
         with mock.patch.dict(os.environ, {"QODER_DEFAULT_MODEL": ""}):
             self.assertIsNone(_resolve_model(None))

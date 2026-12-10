@@ -37,8 +37,8 @@ MCP_INSTRUCTIONS = (
 mcp = MCPServer("coolie-qoder-mcp", instructions=MCP_INSTRUCTIONS)
 
 MAX_SAFE_WAIT_SECONDS = 150
-DEFAULT_MODEL_FALLBACK = "DeepSeek-V4-Pro"
-DEFAULT_REASONING_EFFORT_FALLBACK = "high"
+DEFAULT_MODEL_FALLBACK = "Qwen4-Max"
+DEFAULT_REASONING_EFFORT_FALLBACK = "max"
 DEFAULT_EFFICIENCY_PROMPT = (
     "Work efficiently and stay strictly within the requested scope. "
     "Target finishing within ~15-20 tool turns: batch file reads in parallel, "
