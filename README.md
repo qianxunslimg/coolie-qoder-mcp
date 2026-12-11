@@ -309,7 +309,7 @@ ligong stats --stats-file /path/to/stats.jsonl
 ## Ligong (Qoder Worker) Auto-Delegation
 
 - **Handle directly**: pure Q&A, quick lookups, architecture planning, root-cause debugging, and small edits (1–2 files or ≤30 lines).
-- **Auto-delegate via `ligong` CLI (`Qwen4-Max` + `max`)**: new features, multi-file refactoring, tests, batch edits, PR reviews, AND mechanical/low-complexity non-code heavy work (log/data/MCAP analysis, report merging, doc updates, bulk file cleanup, scripts — use `--no-worktree` for non-git dirs).
+- **Auto-delegate via `ligong` CLI (`Qwen4-Max` + `max`)**: new features, multi-file refactoring, tests, batch edits, PR reviews, AND mechanical/low-complexity non-code heavy work (log/data analysis, report merging, doc updates, bulk file cleanup, scripts — use `--no-worktree` for non-git dirs).
 - **Prefer `ligong` over built-in subagents**: always use `ligong run` / `ligong batch` instead of spawning built-in subagents so heavy work burns Qoder quota instead of Brain quota.
 - **Rules**:
   1. Split >6 files or large PR reviews upfront into 2–4 subtasks via ONE `ligong batch --cwd <repo> --tasks-file <file>`.

@@ -27,10 +27,10 @@ ANTIGRAVITY_GEMINI_RULE = """\
 - **Handle directly**: pure Q&A, quick lookups, architecture planning, tricky root-cause debugging, and small edits (1–2 files or ≤30 lines).
 - **Auto-delegate via `ligong` CLI (`Qwen4-Max` + `max` reasoning)**:
   - **Engineering work**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
-  - **Mechanical / low-complexity / non-code heavy work**: log/data/MCAP/CSV analysis, report drafting/merging/formatting, doc updates, bulk file operations, and repetitive scripts (use `--no-worktree` for non-git/data/report directories).
+  - **Mechanical / low-complexity / non-code heavy work**: log/data analysis, report drafting/merging/formatting, doc updates, bulk file operations, and repetitive scripts (use `--no-worktree` for non-git/data/report directories).
 - **Prefer `ligong` over built-in subagents**: whenever delegating or parallelizing execution work, ALWAYS use `ligong run` / `ligong batch` instead of spawning built-in subagents so heavy work burns Qoder quota instead of primary Brain quota.
 - **Rules to keep Ligong fast & prevent timeouts**:
-  1. **Pin exact paths in the spec**: always pass concrete target files + 1–2 reference/template files so Ligong finishes in ~15–20 turns instead of wandering the repo. Never ask Ligong to run heavy multi-minute C++/FFmpeg source builds—delegate code/recipe/test/report work + fast checks only.
+  1. **Pin exact paths in the spec**: always pass concrete target files + 1–2 reference/template files so Ligong finishes in ~15–20 turns instead of wandering the repo. Never ask Ligong to run heavy multi-minute native/source builds—delegate code/recipe/test/report work + fast checks only.
   2. **Parallelize upfront**: for >6 files, multi-part analysis, or large PR reviews, split into 2–4 focused subtasks via ONE background `run_command` (`WaitMsBeforeAsync=500`):
      `ligong batch --cwd <dir> --tasks-file <file>`
   3. **Single focused task**: run in background via `run_command` (`WaitMsBeforeAsync=500`):
@@ -52,7 +52,7 @@ Hand off heavy or mechanical tasks to the local `qodercli` worker (`Qwen4-Max` +
 
 ## When to use
 - New features, multi-file refactoring, test suites, batch edits, and PR reviews.
-- Low-complexity / repetitive / non-code heavy work: log/data/MCAP analysis, report drafting/merging, doc updates, bulk file operations, and data scripts (pass `--no-worktree` for non-git directories).
+- Low-complexity / repetitive / non-code heavy work: log/data analysis, report drafting/merging, doc updates, bulk file operations, and data scripts (pass `--no-worktree` for non-git directories).
 - Any task where you would otherwise spawn a built-in subagent — use `ligong` instead to save Brain quota!
 
 ## How to delegate
@@ -73,11 +73,11 @@ CODEX_AGENTS_RULE = """\
 - **Handle directly**: pure Q&A, quick lookups, architecture planning, tricky root-cause debugging, and small edits (1–2 files or ≤30 lines).
 - **Auto-delegate to `ligong` CLI (`Qwen4-Max` + `max` reasoning)**:
   - **Engineering work**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
-  - **Mechanical / low-complexity / non-code heavy work**: log/data/MCAP/CSV analysis, report drafting/merging/formatting, doc updates, bulk file cleanup/migration, and repetitive scripts (pass `--no-worktree` for non-git/data/report directories).
+  - **Mechanical / low-complexity / non-code heavy work**: log/data analysis, report drafting/merging/formatting, doc updates, bulk file cleanup/migration, and repetitive scripts (pass `--no-worktree` for non-git/data/report directories).
 - **Prefer `ligong` over Codex built-in subagents**: whenever you want to delegate or parallelize heavy/mechanical work, **use `ligong run` / `ligong batch` INSTEAD of spawning Codex subagents**, so execution uses Qoder quota rather than burning Codex quota.
 - **Prevent timeouts & wasted turns**:
   - Always include **exact target files + 1–2 reference/template files** in the spec so Ligong finishes in ~15–20 turns instead of wandering.
-  - Keep Ligong focused on **code/recipe/test/analysis/report work + fast checks**; do NOT delegate heavy multi-minute C++/FFmpeg source builds or large downloads to Ligong.
+  - Keep Ligong focused on **code/recipe/test/analysis/report work + fast checks**; do NOT delegate heavy multi-minute native/source builds or large downloads to Ligong.
 - **Parallelize** >6 files, multi-part reports/analysis, or large PRs upfront via ONE `ligong batch --cwd <dir> --tasks-file <file>` call (use a generous shell timeout ≥900s).
 - **Single focused task**: `ligong run --cwd <dir> --worktree-name <slug> "<spec>"` (add `--no-worktree` for non-git or read-only tasks).
 - **MCP fallback**: if the shell sandbox blocks network/worktree access and `ligong` MCP tools are available, fall back to `dispatch_to_qoder` / `run_qoder_batch` / `wait_qoder_task` / `merge_qoder_worktree`.
@@ -96,7 +96,7 @@ Hand off heavy or mechanical tasks to the local `qodercli` worker (`Qwen4-Max` +
 
 ## When to use
 - New features, multi-file refactoring, test suites, batch edits, and PR reviews.
-- Low-complexity / repetitive / non-code heavy work: log/data/MCAP analysis, report drafting/merging, doc updates, bulk file cleanup, and scripts (use `--no-worktree` for non-git directories).
+- Low-complexity / repetitive / non-code heavy work: log/data analysis, report drafting/merging, doc updates, bulk file cleanup, and scripts (use `--no-worktree` for non-git directories).
 - Any parallelizable subtask where you would otherwise spawn Codex subagents — prefer `ligong batch`!
 
 ## How to delegate

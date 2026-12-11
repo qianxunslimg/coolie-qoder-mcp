@@ -43,7 +43,7 @@ DEFAULT_EFFICIENCY_PROMPT = (
     "Work efficiently and stay strictly within the requested scope. "
     "Target finishing within ~15-20 tool turns: batch file reads in parallel, "
     "start editing early once you have enough context, and avoid redundant exploration or unrelated edits. "
-    "Do NOT run heavy multi-minute source builds (e.g., compiling C++/FFmpeg toolchains) or large network downloads "
+    "Do NOT run heavy multi-minute native/source builds or large network downloads "
     "unless explicitly requested—run only fast targeted syntax/unit checks and return a concise, structured final response."
 )
 
