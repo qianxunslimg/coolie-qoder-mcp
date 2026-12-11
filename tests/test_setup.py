@@ -118,7 +118,7 @@ class TestSetupBrain(unittest.TestCase):
             self.assertTrue(skill.exists())
             self.assertTrue(cfg.exists())
             acontent = agents.read_text(encoding="utf-8")
-            self.assertIn("ligong batch --cwd <repo> --tasks-file <file>", acontent)
+            self.assertIn("ligong batch --cwd <dir> --tasks-file <file>", acontent)
             self.assertIn("run_qoder_batch", acontent)
             self.assertIn("dispatch_to_qoder", acontent)
             self.assertIn("resume_hint", acontent)

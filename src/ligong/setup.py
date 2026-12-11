@@ -24,41 +24,45 @@ SUPPORTED_BRAINS = ("antigravity", "codex", "claude")
 ANTIGRAVITY_GEMINI_RULE = """\
 ## Ligong (Qoder Worker) Auto-Delegation
 
-- **Handle directly**: pure Q&A, quick lookups, architecture planning, root-cause debugging, and small edits (1–2 files or ≤30 lines).
-- **Auto-delegate via `ligong` CLI (`Qwen4-Max` + `max` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
+- **Handle directly**: pure Q&A, quick lookups, architecture planning, tricky root-cause debugging, and small edits (1–2 files or ≤30 lines).
+- **Auto-delegate via `ligong` CLI (`Qwen4-Max` + `max` reasoning)**:
+  - **Engineering work**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
+  - **Mechanical / low-complexity / non-code heavy work**: log/data/MCAP/CSV analysis, report drafting/merging/formatting, doc updates, bulk file operations, and repetitive scripts (use `--no-worktree` for non-git/data/report directories).
+- **Prefer `ligong` over built-in subagents**: whenever delegating or parallelizing execution work, ALWAYS use `ligong run` / `ligong batch` instead of spawning built-in subagents so heavy work burns Qoder quota instead of primary Brain quota.
 - **Rules to keep Ligong fast & prevent timeouts**:
-  1. **Pin exact paths in the spec**: always pass concrete target files + 1–2 reference/template files so Ligong finishes in ~15–20 turns instead of wandering the repo. Never ask Ligong to run heavy multi-minute C++/FFmpeg source builds—delegate code/recipe/test writing + fast checks only.
-  2. **Parallelize upfront**: for >6 files or large PR reviews, split into 2–4 focused subtasks via ONE background `run_command` (`WaitMsBeforeAsync=500`):
-     `ligong batch --cwd <repo> --tasks-file <file>`
+  1. **Pin exact paths in the spec**: always pass concrete target files + 1–2 reference/template files so Ligong finishes in ~15–20 turns instead of wandering the repo. Never ask Ligong to run heavy multi-minute C++/FFmpeg source builds—delegate code/recipe/test/report work + fast checks only.
+  2. **Parallelize upfront**: for >6 files, multi-part analysis, or large PR reviews, split into 2–4 focused subtasks via ONE background `run_command` (`WaitMsBeforeAsync=500`):
+     `ligong batch --cwd <dir> --tasks-file <file>`
   3. **Single focused task**: run in background via `run_command` (`WaitMsBeforeAsync=500`):
-     `ligong run --cwd <repo> --worktree-name <slug> "<spec>"`
+     `ligong run --cwd <dir> --worktree-name <slug> "<spec>"` (add `--no-worktree` for non-git or read-only tasks)
   4. **ZERO polling & ZERO timers**: NEVER use `schedule` timers or polling loops — let OS background-task completion wake you ONCE.
   5. **NEVER debug `ligong`/`qodercli`**: no `PONG` pings or log digging. On timeout with `session_id`, run `resume_hint` once to wrap up; if `turns_completed == 0`, handle directly.
-  6. **Land cleanly**: review `git_diff`, then `ligong merge` (or `ligong clean --force`).
+  6. **Land cleanly**: review `git_diff` / output, then `ligong merge` (or `ligong clean --force`).
 """
 
 ANTIGRAVITY_SKILL = """\
 ---
 name: qoder-worker
-description: Delegate heavy coding, refactoring, testing, and review work to the local qodercli worker via the zero-polling `ligong` CLI.
+description: Delegate coding, refactoring, testing, PR reviews, log/data analysis, report merging, and repetitive mechanical tasks to the local qodercli worker via the zero-polling `ligong` CLI instead of burning Brain quota.
 ---
 
 # qoder-worker
 
-Hand off large or repetitive coding tasks to the local `qodercli` worker (`Qwen4-Max` + `max` reasoning) without burning your own context.
+Hand off heavy or mechanical tasks to the local `qodercli` worker (`Qwen4-Max` + `max` reasoning) without burning primary Brain quota.
 
 ## When to use
 - New features, multi-file refactoring, test suites, batch edits, and PR reviews.
-- Any task touching >6 files or a large PR.
+- Low-complexity / repetitive / non-code heavy work: log/data/MCAP analysis, report drafting/merging, doc updates, bulk file operations, and data scripts (pass `--no-worktree` for non-git directories).
+- Any task where you would otherwise spawn a built-in subagent — use `ligong` instead to save Brain quota!
 
 ## How to delegate
-1. Single focused task — run in the background via `run_command` with `WaitMsBeforeAsync=500`:
-   `ligong run --cwd <repo> --worktree-name <slug> "<spec>"`
-2. >6 files / large PR — write a tasks JSON, then run ONE `ligong batch --cwd <repo> --tasks-file <file>`.
-3. Review the returned `git_diff`, then `ligong merge` (or `ligong clean --force`).
+1. Single focused task — run in background via `run_command` with `WaitMsBeforeAsync=500`:
+   `ligong run --cwd <dir> --worktree-name <slug> "<spec>"` (or `--no-worktree` for non-git/read-only work)
+2. Multi-part / >6 files / large PR — write a tasks JSON, then run ONE `ligong batch --cwd <dir> --tasks-file <file>`.
+3. Review the returned `git_diff` / output, then `ligong merge` (or `ligong clean --force`).
 
 ## Rules
-- Handle directly: Q&A, quick lookups, planning, root-cause debugging, small edits (1–2 files / ≤30 lines).
+- Handle directly: Q&A, quick lookups, architecture planning, tricky debugging, small edits (1–2 files / ≤30 lines).
 - NEVER use `schedule` timers or poll — wait for the OS process-exit wakeup.
 - NEVER debug `ligong` / `qodercli`.
 """
@@ -66,13 +70,16 @@ Hand off large or repetitive coding tasks to the local `qodercli` worker (`Qwen4
 CODEX_AGENTS_RULE = """\
 ## Ligong (Qoder Worker) Auto-Delegation
 
-- **Handle directly**: pure Q&A, quick lookups, architecture planning, root-cause debugging, and small edits (1–2 files or ≤30 lines).
-- **Auto-delegate to `ligong` CLI (`Qwen4-Max` + `max` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
+- **Handle directly**: pure Q&A, quick lookups, architecture planning, tricky root-cause debugging, and small edits (1–2 files or ≤30 lines).
+- **Auto-delegate to `ligong` CLI (`Qwen4-Max` + `max` reasoning)**:
+  - **Engineering work**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
+  - **Mechanical / low-complexity / non-code heavy work**: log/data/MCAP/CSV analysis, report drafting/merging/formatting, doc updates, bulk file cleanup/migration, and repetitive scripts (pass `--no-worktree` for non-git/data/report directories).
+- **Prefer `ligong` over Codex built-in subagents**: whenever you want to delegate or parallelize heavy/mechanical work, **use `ligong run` / `ligong batch` INSTEAD of spawning Codex subagents**, so execution uses Qoder quota rather than burning Codex quota.
 - **Prevent timeouts & wasted turns**:
-  - Always include **exact target files + 1–2 reference/template files** in the spec so Ligong finishes in ~15–20 turns instead of wandering the repo.
-  - Keep Ligong focused on **code/recipe/test writing + fast syntax/unit checks**; do NOT delegate heavy multi-minute C++/FFmpeg source builds or large downloads to Ligong.
-- **Parallelize** >6 files or large PRs upfront via ONE `ligong batch --cwd <repo> --tasks-file <file>` call (use a generous shell timeout ≥900s).
-- **Single focused task**: `ligong run --cwd <repo> --worktree-name <slug> "<spec>"`.
+  - Always include **exact target files + 1–2 reference/template files** in the spec so Ligong finishes in ~15–20 turns instead of wandering.
+  - Keep Ligong focused on **code/recipe/test/analysis/report work + fast checks**; do NOT delegate heavy multi-minute C++/FFmpeg source builds or large downloads to Ligong.
+- **Parallelize** >6 files, multi-part reports/analysis, or large PRs upfront via ONE `ligong batch --cwd <dir> --tasks-file <file>` call (use a generous shell timeout ≥900s).
+- **Single focused task**: `ligong run --cwd <dir> --worktree-name <slug> "<spec>"` (add `--no-worktree` for non-git or read-only tasks).
 - **MCP fallback**: if the shell sandbox blocks network/worktree access and `ligong` MCP tools are available, fall back to `dispatch_to_qoder` / `run_qoder_batch` / `wait_qoder_task` / `merge_qoder_worktree`.
 - **Never waste turns debugging** `ligong` / `qodercli` (`PONG` probes or logs); on timeout use `resume_hint` once if `session_id` is present, or handle directly if `turns_completed == 0`.
 """
@@ -80,41 +87,43 @@ CODEX_AGENTS_RULE = """\
 CODEX_SKILL = """\
 ---
 name: qoder-worker
-description: Delegate heavy coding, refactoring, testing, and review work to the local qodercli worker via the zero-polling `ligong` CLI.
+description: Delegate coding, refactoring, testing, PR reviews, log/data analysis, report merging, and repetitive mechanical tasks to the local qodercli worker via `ligong` CLI instead of spawning Codex subagents.
 ---
 
 # qoder-worker
 
-Hand off large or repetitive coding tasks to the local `qodercli` worker (`Qwen4-Max` + `max` reasoning) without burning your own context.
+Hand off heavy or mechanical tasks to the local `qodercli` worker (`Qwen4-Max` + `max` reasoning) instead of burning Codex quota with built-in subagents.
 
 ## When to use
 - New features, multi-file refactoring, test suites, batch edits, and PR reviews.
-- Any task touching >6 files or a large PR.
+- Low-complexity / repetitive / non-code heavy work: log/data/MCAP analysis, report drafting/merging, doc updates, bulk file cleanup, and scripts (use `--no-worktree` for non-git directories).
+- Any parallelizable subtask where you would otherwise spawn Codex subagents — prefer `ligong batch`!
 
 ## How to delegate
 1. Single focused task:
-   `ligong run --cwd <repo> --worktree-name <slug> "<spec>"`
-2. >6 files / large PR — write a tasks JSON, then run ONE:
-   `ligong batch --cwd <repo> --tasks-file <file>` (shell timeout ≥600s)
-3. Review the returned `git_diff`, then `ligong merge` (or `ligong clean --force`).
+   `ligong run --cwd <dir> --worktree-name <slug> "<spec>"` (add `--no-worktree` for non-git/read-only work)
+2. Multi-part / >6 files / large PR — write a tasks JSON, then run ONE:
+   `ligong batch --cwd <dir> --tasks-file <file>` (shell timeout ≥900s)
+3. Review the returned `git_diff` / output, then `ligong merge` (or `ligong clean --force`).
 
 ## MCP fallback
 If the shell sandbox blocks network/worktree access and `ligong` MCP tools are available, use `dispatch_to_qoder` / `run_qoder_batch` / `wait_qoder_task` / `merge_qoder_worktree`.
 
 ## Rules
-- Handle directly: Q&A, quick lookups, planning, root-cause debugging, small edits (1–2 files / ≤30 lines).
+- Handle directly: Q&A, quick lookups, planning, tricky debugging, small edits (1–2 files / ≤30 lines).
 - NEVER debug `ligong` / `qodercli` (`PONG` probes or logs); on timeout use `resume_hint` once if `session_id` is present, or handle directly if `turns_completed == 0`.
 """
 
 CLAUDE_RULE = """\
 ## Ligong (Qoder Worker) Delegation
 
-- **Handle directly**: pure Q&A, quick lookups, architecture planning, root-cause debugging, and small edits (1–2 files or ≤30 lines).
-- **Delegate to `ligong` CLI (`Qwen4-Max` + `max` reasoning)**: new features, multi-file refactoring, tests, batch edits, and PR reviews.
-- **Parallelize** >6 files or large PRs upfront via ONE `ligong batch --cwd <repo> --tasks-file <file>` (generous shell timeout ≥600s).
-- **Single focused task**: `ligong run --cwd <repo> --worktree-name <slug> "<spec>"`.
+- **Handle directly**: pure Q&A, quick lookups, architecture planning, tricky root-cause debugging, and small edits (1–2 files or ≤30 lines).
+- **Delegate to `ligong` CLI (`Qwen4-Max` + `max` reasoning)**: new features, multi-file refactoring, tests, batch edits, PR reviews, AND mechanical/non-code heavy work (log/data analysis, report merging, doc updates, bulk file ops, scripts — use `--no-worktree` for non-git directories).
+- **Prefer `ligong` over built-in subagents** when parallelizing or offloading heavy/mechanical tasks to save Claude quota.
+- **Parallelize** >6 files or large PRs upfront via ONE `ligong batch --cwd <dir> --tasks-file <file>` (generous shell timeout ≥900s).
+- **Single focused task**: `ligong run --cwd <dir> --worktree-name <slug> "<spec>"`.
 - **MCP fallback**: if the shell sandbox blocks worktree/network access and `ligong` MCP tools are available, use `dispatch_to_qoder` / `run_qoder_batch` / `wait_qoder_task` / `merge_qoder_worktree`.
-- Review the returned `git_diff`, then `ligong merge` (or `ligong clean --force`).
+- Review the returned `git_diff` / output, then `ligong merge` (or `ligong clean --force`).
 """
 
 
