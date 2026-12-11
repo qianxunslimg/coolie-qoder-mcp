@@ -57,15 +57,116 @@ def append_progress_entry(
     turn: int,
     activity: str,
     text: str | None = None,
+    thinking: str | None = None,
 ) -> None:
     progress_path.parent.mkdir(parents=True, exist_ok=True)
     ts = time.strftime("%H:%M:%S")
     lines = [f"### Turn {turn} ({ts}) — `{activity}`\n"]
+    if thinking and thinking.strip():
+        quoted = "\n".join(f"> {ln}" if ln.strip() else ">" for ln in thinking.strip().splitlines())
+        lines.append(f"\n> 💭 **Thinking**:\n{quoted}\n")
     if text and text.strip():
         lines.append(f"\n{text.strip()}\n")
     lines.append("\n")
     with progress_path.open("a", encoding="utf-8") as fh:
         fh.write("".join(lines))
+
+
+def _compact_snippet(text: str | None, max_chars: int = 90) -> str:
+    if not text:
+        return ""
+    flat = " ".join(text.split())
+    if len(flat) <= max_chars:
+        return flat
+    return flat[: max_chars - 1].rstrip() + "…"
+
+
+def append_job_event(events_path: Path, event: dict[str, Any]) -> None:
+    events_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = dict(event)
+    payload.setdefault("ts", time.time())
+    payload.setdefault("time", time.strftime("%H:%M:%S"))
+    with events_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(payload, ensure_ascii=False) + "\n")
+
+
+def read_job_events(events_path: Path, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
+    if not events_path.exists():
+        return [], offset
+    events: list[dict[str, Any]] = []
+    try:
+        with events_path.open("rb") as fh:
+            fh.seek(offset)
+            while True:
+                line_start = fh.tell()
+                raw = fh.readline()
+                if not raw:
+                    break
+                if not raw.endswith(b"\n"):
+                    # Wait for complete line write before advancing offset
+                    fh.seek(line_start)
+                    break
+                offset = fh.tell()
+                text = raw.decode("utf-8", errors="replace").strip()
+                if not text:
+                    continue
+                try:
+                    obj = json.loads(text)
+                    if isinstance(obj, dict):
+                        events.append(obj)
+                except json.JSONDecodeError:
+                    continue
+    except OSError:
+        return events, offset
+    return events, offset
+
+
+def format_event_line(event: dict[str, Any]) -> str:
+    ts = str(event.get("time") or time.strftime("%H:%M:%S"))
+    label = str(event.get("label") or event.get("task_id") or "ligong")
+    kind = str(event.get("kind") or "info")
+    elapsed = event.get("elapsed_seconds")
+    elapsed_str = f" ({int(round(float(elapsed)))}s)" if isinstance(elapsed, (int, float)) else ""
+
+    if kind == "start":
+        model = event.get("model") or "default"
+        effort = event.get("reasoning_effort") or "default"
+        pf = event.get("progress_file") or ""
+        tail = f" | trace: {pf}" if pf else ""
+        return f"[{ts}] 🧱 {label} | start  | {model} ({effort}){tail}"
+
+    if kind == "turn":
+        turn = event.get("turn", "?")
+        thought = _compact_snippet(event.get("thinking"), 80)
+        text = _compact_snippet(event.get("text"), 80)
+        tools = event.get("tools") or []
+        parts: list[str] = []
+        if thought:
+            parts.append(f"💭 {thought}")
+        elif text and tools:
+            parts.append(f"💭 {text}")
+        if tools:
+            tool_str = ", ".join(str(t) for t in tools[:2])
+            if len(tools) > 2:
+                tool_str += f" (+{len(tools) - 2})"
+            parts.append(f"🔧 {tool_str}")
+        elif text:
+            parts.append(f"📝 {text}")
+        if not parts:
+            parts.append(str(event.get("activity") or "working"))
+        body = " → ".join(parts)
+        return f"[{ts}] 🧱 {label} | turn {turn}{elapsed_str} | {body}"
+
+    if kind == "done":
+        status = str(event.get("status") or "done")
+        icon = {"completed": "✅", "timeout": "⏱️", "cancelled": "🛑"}.get(status, "❌")
+        turns = event.get("turns_completed", 0)
+        pf = event.get("progress_file") or ""
+        tail = f" | trace: {pf}" if pf else ""
+        return f"[{ts}] 🧱 {label} | done{elapsed_str} | {icon} {status} ({turns} turns){tail}"
+
+    msg = _compact_snippet(str(event.get("message") or event.get("activity") or ""), 100)
+    return f"[{ts}] 🧱 {label} | {kind}{elapsed_str} | {msg}"
 
 
 def append_progress_footer(

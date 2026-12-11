@@ -181,13 +181,20 @@ ligong start --cwd /path/to/repo --worktree-name big-refactor -f /tmp/spec.md
 # 👀 随时查看实时轮次、idle 秒数与进展尾部（不阻塞）
 ligong status <task_id>
 
-# ⏳ 阻塞等待直到任务完成并输出完整 JSON（支持 --wait-seconds 分段等待，不会杀死后台任务）
+# ⏳ 阻塞等待直到任务完成并输出完整 JSON（等待期间在 stderr 实时刷 1 行进度；支持 --wait-seconds 分段等待，不会杀死后台任务）
 ligong wait <task_id>
+
+# 📺 终端实时围观：自动跟踪当前运行中的所有任务（含 batch 多路）的思考链与工具调用流；无运行任务时回放最近一次
+ligong watch
+ligong watch <task_id>
 
 # 📋 列出最近任务 / 🛑 优雅停止任务
 ligong jobs --limit 20
 ligong stop <task_id>
 ```
+
+> [!NOTE]
+> **告别黑盒**：`ligong run` / `batch` / `wait` 在运行期间会自动把每轮的思考摘要与工具调用以**极简单行**实时刷到 `stderr`（不污染 `stdout` 的结构化 JSON，可用 `-q` / `LIGONG_QUIET=1` 静音），同时将完整思考链与轨迹落盘至 `progress.md` 和 `events.jsonl`。
 
 ### 4. 多路并行批处理 (`ligong batch`)
 
@@ -354,7 +361,8 @@ ligong stats --stats-file /path/to/stats.jsonl
 | `QODER_MCP_WORKTREE_ROOT` | `~/.cache/qoder-mcp/worktrees` | 隔离 worktree 的统一存放根目录 |
 | `LIGONG_IDLE_TIMEOUT` | `300` | 活性看门狗秒数（连续无新事件才判卡死，`0` = 关闭） |
 | `LIGONG_MAX_RUNTIME` | `3600` | 单任务总时长安全上限秒数（`0` = 不限） |
-| `LIGONG_RUNS_DIR` | `~/.cache/ligong/runs` | 每次运行的实时进度 `progress.md` / `meta.json` / `result.json` 落盘目录 |
+| `LIGONG_RUNS_DIR` | `~/.cache/ligong/runs` | 每次运行的实时进度 `progress.md` / `events.jsonl` / `meta.json` / `result.json` 落盘目录 |
+| `LIGONG_QUIET` | `0` | 设为 `1` 可全局关闭 `stderr` 实时进度心跳（等价于 `-q` / `--quiet`） |
 
 ---
 

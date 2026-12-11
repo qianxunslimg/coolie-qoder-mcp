@@ -40,7 +40,7 @@ ANTIGRAVITY_GEMINI_RULE = """\
   5. **ZERO polling & ZERO timers**: NEVER use `schedule` timers or polling loops — let OS background-task completion wake you ONCE.
   6. **NEVER debug `ligong`/`qodercli`**: no `PONG` pings or log digging. On stall/timeout, read `progress_file` / `partial_text` and run `resume_hint` once to wrap up (it automatically avoids broken `-r` on mid-tool interrupts); if `turns_completed == 0`, handle directly.
   7. **Land cleanly**: review `git_diff` / output, then `ligong merge` (or `ligong clean --force`).
-  8. **Brief attribution (1 line max)**: ONLY when `ligong` was actually used, append a single short footnote line at the end of your final reply naming what Ligong handled (e.g. `> 🧱 Ligong (Qwen4-Max): <scope> (<turns> turns / <time>), reviewed by Brain.`); keep it compact so it never dominates the reply, and omit it completely when `ligong` was not used.
+  8. **Brief attribution (1 line max)**: ONLY when `ligong` was actually used, append a single short footnote line at the end of your final reply naming what Ligong handled plus a clickable link to `progress_file` (e.g. `> 🧱 Ligong (Qwen4-Max): <scope> (<turns> turns / <time>), reviewed by Brain · [trace](file://<progress_file>)`); keep it compact so it never dominates the reply, and omit it completely when `ligong` was not used.
 """
 
 ANTIGRAVITY_SKILL = """\
@@ -69,7 +69,7 @@ Hand off heavy or mechanical tasks to the local `qodercli` worker (`Qwen4-Max` +
 - NEVER pass a short `--timeout` — Ligong uses an activity-based idle watchdog (`300s` idle, `3600s` ceiling) so active heavy tasks finish cleanly.
 - NEVER use `schedule` timers or poll — wait for the OS process-exit wakeup.
 - NEVER debug `ligong` / `qodercli`.
-- ONLY when `ligong` was used, append 1 short footnote line at the end of your reply summarizing what Ligong handled (omit completely when unused).
+- ONLY when `ligong` was used, append 1 short footnote line at the end of your reply summarizing what Ligong handled with a clickable `[trace](file://<progress_file>)` link (omit completely when unused).
 """
 
 CODEX_AGENTS_RULE = """\
@@ -89,7 +89,7 @@ CODEX_AGENTS_RULE = """\
 - **Single focused task**: `ligong run --cwd <dir> --worktree-name <slug> "<spec>"` (add `--no-worktree` for non-git or read-only tasks).
 - **MCP fallback**: if the shell sandbox blocks network/worktree access and `ligong` MCP tools are available, fall back to `dispatch_to_qoder` / `run_qoder_batch` / `wait_qoder_task` / `merge_qoder_worktree`.
 - **Never waste turns debugging** `ligong` / `qodercli` (`PONG` probes or logs); on stall/timeout inspect `progress_file` / `partial_text` and run `resume_hint` once (it automatically avoids broken `-r` on mid-tool interrupts), or handle directly if `turns_completed == 0`.
-- **Brief attribution (1 line max)**: ONLY when `ligong` was actually used, append a single short footnote line at the end of your final reply naming what Ligong handled (e.g. `> 🧱 Ligong (Qwen4-Max): <scope> (<turns> turns / <time>), reviewed by Brain.`); keep it compact and omit it completely when `ligong` was not used.
+- **Brief attribution (1 line max)**: ONLY when `ligong` was actually used, append a single short footnote line at the end of your final reply naming what Ligong handled plus a clickable link to `progress_file` (e.g. `> 🧱 Ligong (Qwen4-Max): <scope> (<turns> turns / <time>), reviewed by Brain · [trace](file://<progress_file>)`); keep it compact and omit it completely when `ligong` was not used.
 """
 
 CODEX_SKILL = """\
@@ -123,7 +123,7 @@ If the shell sandbox blocks network/worktree access and `ligong` MCP tools are a
 - Handle directly: Q&A, quick lookups, planning, tricky debugging, small edits (1–2 files / ≤30 lines).
 - NEVER pass a short `--timeout` — Ligong uses an activity-based idle watchdog (`300s` idle, `3600s` ceiling) so active heavy tasks are not killed mid-work.
 - NEVER debug `ligong` / `qodercli` (`PONG` probes or logs); on stall/timeout inspect `progress_file` and run `resume_hint` once, or handle directly if `turns_completed == 0`.
-- ONLY when `ligong` was used, append 1 short footnote line at the end of your reply summarizing what Ligong handled (omit completely when unused).
+- ONLY when `ligong` was used, append 1 short footnote line at the end of your reply summarizing what Ligong handled with a clickable `[trace](file://<progress_file>)` link (omit completely when unused).
 """
 
 CLAUDE_RULE = """\
@@ -137,7 +137,7 @@ CLAUDE_RULE = """\
 - **Single focused task**: `ligong run --cwd <dir> --worktree-name <slug> "<spec>"`.
 - **MCP fallback**: if the shell sandbox blocks worktree/network access and `ligong` MCP tools are available, use `dispatch_to_qoder` / `run_qoder_batch` / `wait_qoder_task` / `merge_qoder_worktree`.
 - Review the returned `git_diff` / output (or `progress_file`), then `ligong merge` (or `ligong clean --force`).
-- **Brief attribution (1 line max)**: ONLY when `ligong` was actually used, append 1 short footnote line at the end of your reply naming what Ligong handled (omit completely when unused).
+- **Brief attribution (1 line max)**: ONLY when `ligong` was actually used, append 1 short footnote line at the end of your reply naming what Ligong handled with a clickable `[trace](file://<progress_file>)` link (omit completely when unused).
 """
 
 

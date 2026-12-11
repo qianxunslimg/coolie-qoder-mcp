@@ -15,10 +15,12 @@ from typing import Any
 from .git_ops import merge_worktree_branch, remove_worktree, run_simple_cmd
 from .jobs import (
     atomic_write_json,
+    format_event_line,
     get_job_dir,
     inspect_job,
     is_pid_alive,
     list_jobs,
+    read_job_events,
     read_job_meta,
     read_job_result,
     stop_job,
@@ -49,6 +51,16 @@ from .stats import (
 
 def _print_json(data: Any) -> None:
     print(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def _is_quiet(args: argparse.Namespace) -> bool:
+    if getattr(args, "quiet", False):
+        return True
+    return os.environ.get("LIGONG_QUIET", "").strip().lower() in ("1", "true", "yes")
+
+
+def _stderr_event_printer(event: dict[str, Any]) -> None:
+    print(format_event_line(event), file=sys.stderr, flush=True)
 
 
 def _read_prompt_from_args(args: argparse.Namespace) -> tuple[str | None, str | None]:
@@ -90,6 +102,8 @@ async def _cmd_run(args: argparse.Namespace) -> int:
         idle_timeout_seconds=args.idle_timeout,
         max_diff_chars=args.max_diff_chars,
         strict_mcp_config=not args.allow_external_mcp,
+        label=args.worktree_name or record.task_id,
+        on_event=None if _is_quiet(args) else _stderr_event_printer,
     )
     _print_json(record.to_full_dict())
     return 0 if record.status == "completed" else 1
@@ -218,6 +232,7 @@ async def _cmd_worker(args: argparse.Namespace) -> int:
                 idle_timeout_seconds=req.get("idle_timeout_seconds"),
                 max_diff_chars=int(req.get("max_diff_chars", 25000)),
                 strict_mcp_config=bool(req.get("strict_mcp_config", True)),
+                label=req.get("worktree_name") or task_id,
             )
         )
 
@@ -262,11 +277,24 @@ async def _cmd_wait(args: argparse.Namespace) -> int:
     task_id = args.task_id
     wait_seconds = max(0, int(args.wait_seconds))
     poll_interval = max(0.1, float(args.poll_interval))
+    quiet = _is_quiet(args)
+    events_path = get_job_dir(task_id) / "events.jsonl"
+    events_offset = 0
     start = time.monotonic()
 
+    def _drain_events() -> None:
+        nonlocal events_offset
+        if quiet:
+            return
+        evs, events_offset = read_job_events(events_path, events_offset)
+        for ev in evs:
+            _stderr_event_printer(ev)
+
     while True:
+        _drain_events()
         result = read_job_result(task_id)
         if result is not None:
+            _drain_events()
             _print_json(result)
             return 0 if result.get("status") == "completed" else 1
 
@@ -277,6 +305,7 @@ async def _cmd_wait(args: argparse.Namespace) -> int:
 
         pid = meta.get("worker_pid") or meta.get("pid")
         if pid and not is_pid_alive(pid):
+            _drain_events()
             # Re-check result.json once in case worker finished just before exiting
             result = read_job_result(task_id)
             if result is not None:
@@ -292,6 +321,86 @@ async def _cmd_wait(args: argparse.Namespace) -> int:
             return 0
 
         await asyncio.sleep(poll_interval)
+
+
+async def _cmd_watch(args: argparse.Namespace) -> int:
+    poll_interval = max(0.1, float(args.poll_interval))
+    follow = not bool(args.no_follow)
+
+    if args.task_id:
+        meta = read_job_meta(args.task_id)
+        result = read_job_result(args.task_id)
+        if meta is None and result is None:
+            print(f"Unknown job task_id: {args.task_id}", file=sys.stderr)
+            return 2
+        watched_ids = [args.task_id]
+        discover_new = False
+    else:
+        recent = list_jobs(limit=30)
+        running_ids = [j["task_id"] for j in recent if j.get("status") == "running"]
+        if running_ids:
+            watched_ids = running_ids
+            discover_new = True
+        elif recent:
+            watched_ids = [recent[0]["task_id"]]
+            discover_new = False
+        else:
+            print("No ligong runs found yet.", file=sys.stderr)
+            return 0
+
+    offsets: dict[str, int] = {tid: 0 for tid in watched_ids}
+    finished: set[str] = set()
+    printed_any = False
+
+    def _job_done(tid: str) -> bool:
+        if read_job_result(tid) is not None:
+            return True
+        meta = read_job_meta(tid)
+        if meta is None:
+            return True
+        pid = meta.get("worker_pid") or meta.get("pid")
+        return bool(pid and not is_pid_alive(pid))
+
+    try:
+        while True:
+            if discover_new:
+                for job in list_jobs(limit=30):
+                    tid = job.get("task_id")
+                    if tid and job.get("status") == "running" and tid not in offsets:
+                        offsets[tid] = 0
+                        watched_ids.append(tid)
+
+            for tid in list(watched_ids):
+                ev_path = get_job_dir(tid) / "events.jsonl"
+                evs, new_off = read_job_events(ev_path, offsets.get(tid, 0))
+                offsets[tid] = new_off
+                for ev in evs:
+                    print(format_event_line(ev), flush=True)
+                    printed_any = True
+                if tid not in finished and _job_done(tid):
+                    # Drain any trailing events written right before exit
+                    evs2, new_off2 = read_job_events(ev_path, offsets.get(tid, 0))
+                    offsets[tid] = new_off2
+                    for ev in evs2:
+                        print(format_event_line(ev), flush=True)
+                        printed_any = True
+                    finished.add(tid)
+
+            if not follow or len(finished) >= len(watched_ids):
+                break
+            await asyncio.sleep(poll_interval)
+    except KeyboardInterrupt:
+        return 0
+
+    if not printed_any:
+        for tid in watched_ids:
+            info = inspect_job(tid)
+            print(
+                f"🧱 {tid} | status={info.get('status')} | turns={info.get('turns_completed', 0)} "
+                f"| trace={info.get('progress_file', '')}",
+                flush=True,
+            )
+    return 0
 
 
 async def _cmd_jobs(args: argparse.Namespace) -> int:
@@ -346,6 +455,8 @@ async def _run_one_batch_item(
             idle_timeout_seconds=idle_timeout,
             max_diff_chars=max_diff,
             strict_mcp_config=not args.allow_external_mcp,
+            label=name,
+            on_event=None if _is_quiet(args) else _stderr_event_printer,
         )
         out = record.to_full_dict()
         out["name"] = name
@@ -522,6 +633,7 @@ def build_parser() -> argparse.ArgumentParser:
             ),
         )
         p.add_argument("--max-diff-chars", type=int, default=25000, help="Max git diff chars in output (default: 25000).")
+        p.add_argument("-q", "--quiet", action="store_true", help="Suppress live 1-line progress heartbeats on stderr.")
 
     def add_single_task_flags(p: argparse.ArgumentParser) -> None:
         add_common_exec_flags(p)
@@ -553,7 +665,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         help="Optional wait window in seconds (0 = wait until finished; never kills the job).",
     )
+    p_wait.add_argument("-q", "--quiet", action="store_true", help="Suppress live progress lines on stderr while waiting.")
     p_wait.add_argument("--poll-interval", type=float, default=0.5, help=argparse.SUPPRESS)
+
+    p_watch = sub.add_parser(
+        "watch",
+        help="Live-stream thinking & tool-call progress for active or recent ligong runs in your terminal.",
+    )
+    p_watch.add_argument("task_id", nargs="?", default=None, help="Optional task_id (defaults to all running jobs, or latest run).")
+    p_watch.add_argument("--no-follow", action="store_true", help="Print recorded trace and exit immediately.")
+    p_watch.add_argument("--poll-interval", type=float, default=0.5, help=argparse.SUPPRESS)
 
     p_jobs = sub.add_parser("jobs", help="List recent ligong runs and detached jobs.")
     p_jobs.add_argument("--limit", type=int, default=20, help="Max jobs to list (default: 20).")
@@ -624,6 +745,7 @@ def main(argv: list[str] | None = None) -> None:
         "start": _cmd_start,
         "status": _cmd_status,
         "wait": _cmd_wait,
+        "watch": _cmd_watch,
         "jobs": _cmd_jobs,
         "stop": _cmd_stop,
         "_worker": _cmd_worker,

@@ -221,6 +221,110 @@ class TestDetachedJobsAndFixes(unittest.TestCase):
         self.assertEqual(parser.parse_args(["status", "q-12345678"]).command, "status")
         self.assertEqual(parser.parse_args(["jobs", "--limit", "5"]).limit, 5)
         self.assertEqual(parser.parse_args(["stop", "q-12345678"]).command, "stop")
+        watch_args = parser.parse_args(["watch", "--no-follow"])
+        self.assertEqual(watch_args.command, "watch")
+        self.assertIsNone(watch_args.task_id)
+        self.assertTrue(watch_args.no_follow)
+        quiet_run = parser.parse_args(["run", "--cwd", "/tmp", "-q", "hi"])
+        self.assertTrue(quiet_run.quiet)
+
+    def test_thinking_stream_stderr_heartbeat_quiet_and_watch(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            runs_dir = tmp / "runs"
+            work_dir = tmp / "work"
+            work_dir.mkdir()
+            fake = _write_fake_qoder(
+                tmp,
+                "fake_thinking.py",
+                """
+import json
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "sess-think"}), flush=True)
+print(json.dumps({
+    "type": "assistant",
+    "message": {
+        "content": [
+            {"type": "thinking", "thinking": "Inspecting module entry point first"},
+            {"type": "tool_use", "name": "Read", "input": {"file_path": "src/app.py"}}
+        ]
+    }
+}), flush=True)
+print(json.dumps({
+    "type": "assistant",
+    "message": {
+        "reasoning_content": "Everything looks consistent now",
+        "content": [{"type": "text", "text": "Summary complete"}]
+    }
+}), flush=True)
+print(json.dumps({"type": "result", "subtype": "success", "num_turns": 2, "result": "DONE", "session_id": "sess-think"}), flush=True)
+""",
+            )
+            env = os.environ.copy()
+            env["QODERCLI_BIN"] = str(fake)
+            env["LIGONG_RUNS_DIR"] = str(runs_dir)
+            env["LIGONG_STATS_FILE"] = str(tmp / "stats.jsonl")
+
+            # 1) Normal run: pure JSON on stdout, live 1-line heartbeats on stderr
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "ligong.cli",
+                    "run",
+                    "--cwd",
+                    str(work_dir),
+                    "--no-worktree",
+                    "Analyze app",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            data = json.loads(proc.stdout)
+            self.assertEqual(data["status"], "completed")
+            self.assertIn("💭 Inspecting module entry point first", proc.stderr)
+            self.assertIn("🔧 Read(src/app.py)", proc.stderr)
+            self.assertIn("💭 Everything looks consistent now", proc.stderr)
+            self.assertIn("✅ completed", proc.stderr)
+
+            progress_md = Path(data["progress_file"]).read_text(encoding="utf-8")
+            self.assertIn("Thinking", progress_md)
+            self.assertIn("Inspecting module entry point first", progress_md)
+            self.assertIn("Everything looks consistent now", progress_md)
+
+            # 2) ligong watch replays the latest finished run cleanly
+            watch_proc = subprocess.run(
+                [sys.executable, "-m", "ligong.cli", "watch", "--no-follow"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("Inspecting module entry point first", watch_proc.stdout)
+            self.assertIn("Read(src/app.py)", watch_proc.stdout)
+            self.assertIn("✅ completed", watch_proc.stdout)
+
+            # 3) --quiet suppresses stderr heartbeats completely
+            quiet_proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "ligong.cli",
+                    "run",
+                    "--cwd",
+                    str(work_dir),
+                    "--no-worktree",
+                    "--quiet",
+                    "Analyze quietly",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(json.loads(quiet_proc.stdout)["status"], "completed")
+            self.assertEqual(quiet_proc.stderr.strip(), "")
 
     def test_detached_start_wait_status_jobs_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as d:

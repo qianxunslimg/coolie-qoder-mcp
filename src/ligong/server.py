@@ -8,6 +8,7 @@ import shutil
 import signal
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from .git_ops import (
     sanitize_slug as _sanitize_slug,
 )
 from .jobs import (
+    append_job_event,
     append_progress_entry,
     append_progress_footer,
     atomic_write_json,
@@ -89,6 +91,7 @@ class TaskRecord:
     turns_completed: int = 0
     last_activity: str = "starting"
     last_assistant_text: str = ""
+    last_thinking: str = ""
     progress_notes: list[str] = field(default_factory=list)
     tool_trace: list[str] = field(default_factory=list)
     in_tool_call: bool = False
@@ -98,8 +101,10 @@ class TaskRecord:
     max_runtime_seconds: int = DEFAULT_MAX_RUNTIME_SECONDS
     timeout_reason: str | None = None  # None | idle_timeout | max_runtime
     termination_method: str | None = None  # None | sigint | sigterm | sigkill | exited
+    label: str | None = None
     job_dir: str | None = None
     progress_file: str | None = None
+    events_file: str | None = None
     result_file: str | None = None
     result: Any = None
     session_id: str | None = None
@@ -114,6 +119,7 @@ class TaskRecord:
     reported_output_tokens: int = 0
     _proc: asyncio.subprocess.Process | None = field(default=None, repr=False)
     _bg_task: asyncio.Task[None] | None = field(default=None, repr=False)
+    _on_event: Callable[[dict[str, Any]], None] | None = field(default=None, repr=False)
 
     def accumulated_partial_text(self, max_chars: int = 6000) -> str:
         if self.progress_notes:
@@ -342,36 +348,48 @@ def _extract_session_id(obj: Any) -> str | None:
     return None
 
 
-def _summarize_assistant_event(obj: dict[str, Any]) -> tuple[str | None, str | None]:
-    """Return (activity_label, text_content) from a stream-json assistant event."""
+def _parse_assistant_event(
+    obj: dict[str, Any],
+) -> tuple[str | None, str | None, str | None, list[str]]:
+    """Return (activity_label, text_content, thinking_content, tool_labels) from an assistant event."""
     msg = obj.get("message")
     if not isinstance(msg, dict):
-        return None, None
-    content = msg.get("content")
-    if not isinstance(content, list):
-        return None, None
+        return None, None, None, []
 
     tools: list[str] = []
     texts: list[str] = []
-    for block in content:
-        if not isinstance(block, dict):
-            continue
-        btype = block.get("type")
-        if btype == "tool_use":
-            name = block.get("name", "tool")
-            inp = block.get("input")
-            detail = ""
-            if isinstance(inp, dict):
-                for key in ("file_path", "path", "command", "pattern"):
-                    v = inp.get(key)
-                    if isinstance(v, str) and v:
-                        detail = v[:60]
-                        break
-            tools.append(f"{name}({detail})" if detail else str(name))
-        elif btype == "text":
-            t = block.get("text")
-            if isinstance(t, str) and t.strip():
-                texts.append(t.strip())
+    thinkings: list[str] = []
+
+    for key in ("reasoning_content", "thinking", "reasoning"):
+        top_think = msg.get(key)
+        if isinstance(top_think, str) and top_think.strip():
+            thinkings.append(top_think.strip())
+
+    content = msg.get("content")
+    if isinstance(content, list):
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            btype = block.get("type")
+            if btype == "tool_use":
+                name = block.get("name", "tool")
+                inp = block.get("input")
+                detail = ""
+                if isinstance(inp, dict):
+                    for key in ("file_path", "path", "command", "pattern"):
+                        v = inp.get(key)
+                        if isinstance(v, str) and v:
+                            detail = v[:60]
+                            break
+                tools.append(f"{name}({detail})" if detail else str(name))
+            elif btype in ("thinking", "reasoning", "thought"):
+                t = block.get("thinking") or block.get("text") or block.get("reasoning")
+                if isinstance(t, str) and t.strip():
+                    thinkings.append(t.strip())
+            elif btype == "text":
+                t = block.get("text")
+                if isinstance(t, str) and t.strip():
+                    texts.append(t.strip())
 
     activity = None
     if tools:
@@ -379,9 +397,38 @@ def _summarize_assistant_event(obj: dict[str, Any]) -> tuple[str | None, str | N
     elif texts:
         snippet = texts[-1].replace("\n", " ")[:100]
         activity = f"text:{snippet}"
+    elif thinkings:
+        snippet = thinkings[-1].replace("\n", " ")[:100]
+        activity = f"thinking:{snippet}"
 
     full_text = "\n".join(texts) if texts else None
+    full_thinking = "\n".join(thinkings) if thinkings else None
+    return activity, full_text, full_thinking, tools
+
+
+def _summarize_assistant_event(obj: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Return (activity_label, text_content) from a stream-json assistant event."""
+    activity, full_text, _, _ = _parse_assistant_event(obj)
     return activity, full_text
+
+
+def _emit_task_event(record: TaskRecord, event: dict[str, Any]) -> None:
+    payload = dict(event)
+    payload.setdefault("task_id", record.task_id)
+    payload.setdefault("label", record.label or record.task_id)
+    payload.setdefault("elapsed_seconds", round(max(0.0, time.time() - record.started_at), 2))
+    payload.setdefault("time", time.strftime("%H:%M:%S"))
+    payload.setdefault("ts", time.time())
+    if record.events_file:
+        try:
+            append_job_event(Path(record.events_file), payload)
+        except OSError:
+            pass
+    if record._on_event is not None:
+        try:
+            record._on_event(payload)
+        except Exception:
+            pass
 
 
 def _write_task_meta(record: TaskRecord, *, worker_pid: int | None = None) -> None:
@@ -390,6 +437,7 @@ def _write_task_meta(record: TaskRecord, *, worker_pid: int | None = None) -> No
     meta_path = Path(record.job_dir) / "meta.json"
     meta: dict[str, Any] = {
         "task_id": record.task_id,
+        "label": record.label or record.task_id,
         "status": record.status,
         "model": record.model,
         "reasoning_effort": record.reasoning_effort,
@@ -408,6 +456,7 @@ def _write_task_meta(record: TaskRecord, *, worker_pid: int | None = None) -> No
         "in_tool_call": record.in_tool_call,
         "job_dir": record.job_dir,
         "progress_file": record.progress_file,
+        "events_file": record.events_file,
         "result_file": record.result_file,
         "pid": os.getpid(),
         "worker_pid": worker_pid if worker_pid is not None else os.getpid(),
@@ -464,8 +513,8 @@ def _ingest_stream_line(record: TaskRecord, line: str) -> None:
         _write_task_meta(record)
     elif etype == "assistant":
         record.turns_completed += 1
-        activity, text = _summarize_assistant_event(obj)
-        has_tools = bool(activity and activity.startswith("tool:"))
+        activity, text, thinking, tools = _parse_assistant_event(obj)
+        has_tools = bool(tools)
         record.in_tool_call = has_tools
         if activity:
             record.last_activity = f"turn {record.turns_completed}: {activity}"
@@ -473,6 +522,8 @@ def _ingest_stream_line(record: TaskRecord, line: str) -> None:
                 record.tool_trace.append(record.last_activity)
                 if len(record.tool_trace) > 100:
                     record.tool_trace = record.tool_trace[-100:]
+        if thinking:
+            record.last_thinking = thinking
         if text:
             record.last_assistant_text = text
             record.progress_notes.append(text)
@@ -485,9 +536,21 @@ def _ingest_stream_line(record: TaskRecord, line: str) -> None:
                     turn=record.turns_completed,
                     activity=activity or "assistant",
                     text=text,
+                    thinking=thinking,
                 )
             except OSError:
                 pass
+        _emit_task_event(
+            record,
+            {
+                "kind": "turn",
+                "turn": record.turns_completed,
+                "activity": activity or "assistant",
+                "thinking": thinking,
+                "text": text,
+                "tools": tools,
+            },
+        )
         _write_task_meta(record)
     elif etype == "result":
         record.in_tool_call = False
@@ -648,6 +711,8 @@ async def _execute_task(
     strict_mcp_config: bool = True,
     grace_sigint_seconds: float = 5.0,
     grace_sigterm_seconds: float = 5.0,
+    label: str | None = None,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> None:
     effective_effort = _resolve_reasoning_effort(reasoning_effort)
     effective_idle = (
@@ -663,12 +728,19 @@ async def _execute_task(
     record.reasoning_effort = effective_effort
     record.idle_timeout_seconds = int(effective_idle)
     record.max_runtime_seconds = int(effective_max)
+    if label:
+        record.label = label
+    if on_event is not None:
+        record._on_event = on_event
 
     if not record.job_dir:
         job_dir = get_job_dir(record.task_id)
         record.job_dir = str(job_dir)
         record.progress_file = str(job_dir / "progress.md")
+        record.events_file = str(job_dir / "events.jsonl")
         record.result_file = str(job_dir / "result.json")
+    elif not record.events_file:
+        record.events_file = str(Path(record.job_dir) / "events.jsonl")
 
     if record.progress_file:
         try:
@@ -682,6 +754,16 @@ async def _execute_task(
             )
         except OSError:
             pass
+
+    _emit_task_event(
+        record,
+        {
+            "kind": "start",
+            "model": record.model,
+            "reasoning_effort": effective_effort,
+            "progress_file": record.progress_file,
+        },
+    )
 
     cmd = _build_qoder_command(
         record.prompt,
@@ -831,6 +913,16 @@ async def _execute_task(
                 )
             except OSError:
                 pass
+        _emit_task_event(
+            record,
+            {
+                "kind": "done",
+                "status": record.status,
+                "turns_completed": record.turns_completed,
+                "progress_file": record.progress_file,
+                "error": record.error,
+            },
+        )
         _write_task_meta(record)
         if record.result_file:
             try:
@@ -900,6 +992,7 @@ async def _prepare_task_record(
         model=effective_model,
         job_dir=str(job_dir),
         progress_file=str(job_dir / "progress.md"),
+        events_file=str(job_dir / "events.jsonl"),
         result_file=str(job_dir / "result.json"),
     )
     _TASKS[resolved_task_id] = record
