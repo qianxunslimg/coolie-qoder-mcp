@@ -3,17 +3,35 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
+import signal
+import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
 from .git_ops import merge_worktree_branch, remove_worktree, run_simple_cmd
+from .jobs import (
+    atomic_write_json,
+    get_job_dir,
+    inspect_job,
+    is_pid_alive,
+    list_jobs,
+    read_job_meta,
+    read_job_result,
+    stop_job,
+)
 from .server import (
+    DEFAULT_IDLE_TIMEOUT_SECONDS,
+    DEFAULT_MAX_RUNTIME_SECONDS,
     DEFAULT_MODEL_FALLBACK,
     DEFAULT_REASONING_EFFORT_FALLBACK,
     _execute_task,
     _prepare_task_record,
+    _resolve_idle_timeout,
+    _resolve_max_runtime,
     _resolve_model,
     _resolve_qoder_bin,
     _resolve_reasoning_effort,
@@ -33,7 +51,7 @@ def _print_json(data: Any) -> None:
     print(json.dumps(data, ensure_ascii=False, indent=2))
 
 
-async def _cmd_run(args: argparse.Namespace) -> int:
+def _read_prompt_from_args(args: argparse.Namespace) -> tuple[str | None, str | None]:
     if args.prompt_file:
         prompt = Path(args.prompt_file).read_text(encoding="utf-8")
     elif args.prompt:
@@ -41,12 +59,18 @@ async def _cmd_run(args: argparse.Namespace) -> int:
     elif not sys.stdin.isatty():
         prompt = sys.stdin.read()
     else:
-        _print_json({"ok": False, "error": "No prompt provided (pass positional prompt, --prompt-file, or stdin)."})
-        return 2
+        return None, "No prompt provided (pass positional prompt, --prompt-file, or stdin)."
 
     prompt = prompt.strip()
     if not prompt:
-        _print_json({"ok": False, "error": "Prompt is empty."})
+        return None, "Prompt is empty."
+    return prompt, None
+
+
+async def _cmd_run(args: argparse.Namespace) -> int:
+    prompt, err = _read_prompt_from_args(args)
+    if err or prompt is None:
+        _print_json({"ok": False, "error": err or "Prompt is empty."})
         return 2
 
     record = await _prepare_task_record(
@@ -63,6 +87,7 @@ async def _cmd_run(args: argparse.Namespace) -> int:
         resume_session_id=args.resume,
         append_system_prompt=args.append_system_prompt,
         timeout_seconds=args.timeout,
+        idle_timeout_seconds=args.idle_timeout,
         max_diff_chars=args.max_diff_chars,
         strict_mcp_config=not args.allow_external_mcp,
     )
@@ -70,11 +95,228 @@ async def _cmd_run(args: argparse.Namespace) -> int:
     return 0 if record.status == "completed" else 1
 
 
+async def _cmd_start(args: argparse.Namespace) -> int:
+    prompt, err = _read_prompt_from_args(args)
+    if err or prompt is None:
+        _print_json({"ok": False, "error": err or "Prompt is empty."})
+        return 2
+
+    cwd_path = Path(args.cwd).expanduser().resolve()
+    if not cwd_path.is_dir():
+        _print_json({"ok": False, "error": f"Working directory does not exist: {cwd_path}"})
+        return 2
+
+    task_id = f"q-{uuid.uuid4().hex[:8]}"
+    job_dir = get_job_dir(task_id)
+    job_dir.mkdir(parents=True, exist_ok=True)
+
+    effective_model = _resolve_model(args.model)
+    effective_effort = _resolve_reasoning_effort(args.reasoning_effort)
+    effective_idle = _resolve_idle_timeout(args.idle_timeout)
+    effective_max = _resolve_max_runtime(args.timeout)
+
+    request_payload = {
+        "task_id": task_id,
+        "prompt": prompt,
+        "cwd": str(cwd_path),
+        "use_worktree": not args.no_worktree,
+        "worktree_name": args.worktree_name,
+        "model": effective_model,
+        "reasoning_effort": effective_effort,
+        "permission_mode": args.permission_mode,
+        "resume_session_id": args.resume,
+        "append_system_prompt": args.append_system_prompt,
+        "timeout_seconds": effective_max,
+        "idle_timeout_seconds": effective_idle,
+        "max_diff_chars": args.max_diff_chars,
+        "strict_mcp_config": not args.allow_external_mcp,
+    }
+    atomic_write_json(job_dir / "request.json", request_payload)
+
+    now = time.time()
+    meta_payload = {
+        "task_id": task_id,
+        "status": "running",
+        "model": effective_model,
+        "reasoning_effort": effective_effort,
+        "repo_dir": str(cwd_path),
+        "exec_cwd": str(cwd_path),
+        "started_at": now,
+        "last_event_ts": now,
+        "turns_completed": 0,
+        "last_activity": "starting detached worker",
+        "idle_timeout_seconds": effective_idle,
+        "max_runtime_seconds": effective_max,
+        "job_dir": str(job_dir),
+        "progress_file": str(job_dir / "progress.md"),
+        "result_file": str(job_dir / "result.json"),
+    }
+    atomic_write_json(job_dir / "meta.json", meta_payload)
+
+    worker_log = job_dir / "worker.log"
+    with worker_log.open("ab") as log_fh:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "ligong.cli", "_worker", "--job-dir", str(job_dir)],
+            stdin=subprocess.DEVNULL,
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            close_fds=True,
+        )
+
+    meta_payload["worker_pid"] = proc.pid
+    meta_payload["pid"] = proc.pid
+    atomic_write_json(job_dir / "meta.json", meta_payload)
+
+    _print_json(
+        {
+            "ok": True,
+            "task_id": task_id,
+            "status": "running",
+            "worker_pid": proc.pid,
+            "model": effective_model,
+            "reasoning_effort": effective_effort,
+            "idle_timeout_seconds": effective_idle,
+            "max_runtime_seconds": effective_max,
+            "job_dir": str(job_dir),
+            "progress_file": str(job_dir / "progress.md"),
+            "result_file": str(job_dir / "result.json"),
+            "next_action": f"Run `ligong wait {task_id}` (or `ligong status {task_id}` for live progress).",
+        }
+    )
+    return 0
+
+
+async def _cmd_worker(args: argparse.Namespace) -> int:
+    job_dir = Path(args.job_dir).expanduser().resolve()
+    req = json.loads((job_dir / "request.json").read_text(encoding="utf-8"))
+    task_id = str(req["task_id"])
+
+    record = None
+    try:
+        record = await _prepare_task_record(
+            req["prompt"],
+            req["cwd"],
+            use_worktree=bool(req.get("use_worktree", True)),
+            worktree_name=req.get("worktree_name"),
+            model=req.get("model"),
+            task_id=task_id,
+        )
+        record.job_dir = str(job_dir)
+        record.progress_file = str(job_dir / "progress.md")
+        record.result_file = str(job_dir / "result.json")
+
+        loop = asyncio.get_running_loop()
+        exec_task = asyncio.create_task(
+            _execute_task(
+                record,
+                reasoning_effort=req.get("reasoning_effort"),
+                permission_mode=str(req.get("permission_mode", "bypass_permissions")),
+                resume_session_id=req.get("resume_session_id"),
+                append_system_prompt=req.get("append_system_prompt"),
+                timeout_seconds=req.get("timeout_seconds"),
+                idle_timeout_seconds=req.get("idle_timeout_seconds"),
+                max_diff_chars=int(req.get("max_diff_chars", 25000)),
+                strict_mcp_config=bool(req.get("strict_mcp_config", True)),
+            )
+        )
+
+        def _handle_stop() -> None:
+            if not exec_task.done():
+                exec_task.cancel()
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                loop.add_signal_handler(sig, _handle_stop)
+            except (NotImplementedError, RuntimeError):
+                pass
+
+        try:
+            await exec_task
+        except asyncio.CancelledError:
+            pass
+        return 0 if record.status == "completed" else 1
+    except Exception as exc:  # noqa: BLE001 - ensure detached worker always writes result.json
+        err_result = {
+            "task_id": task_id,
+            "status": "failed",
+            "error": str(exc),
+            "job_dir": str(job_dir),
+            "progress_file": str(job_dir / "progress.md"),
+            "result_file": str(job_dir / "result.json"),
+        }
+        try:
+            atomic_write_json(job_dir / "result.json", err_result)
+        except OSError:
+            pass
+        return 1
+
+
+async def _cmd_status(args: argparse.Namespace) -> int:
+    info = inspect_job(args.task_id)
+    _print_json(info)
+    return 0 if info.get("ok") else 1
+
+
+async def _cmd_wait(args: argparse.Namespace) -> int:
+    task_id = args.task_id
+    wait_seconds = max(0, int(args.wait_seconds))
+    poll_interval = max(0.1, float(args.poll_interval))
+    start = time.monotonic()
+
+    while True:
+        result = read_job_result(task_id)
+        if result is not None:
+            _print_json(result)
+            return 0 if result.get("status") == "completed" else 1
+
+        meta = read_job_meta(task_id)
+        if meta is None:
+            _print_json({"ok": False, "error": f"Unknown job task_id: {task_id}"})
+            return 2
+
+        pid = meta.get("worker_pid") or meta.get("pid")
+        if pid and not is_pid_alive(pid):
+            # Re-check result.json once in case worker finished just before exiting
+            result = read_job_result(task_id)
+            if result is not None:
+                _print_json(result)
+                return 0 if result.get("status") == "completed" else 1
+            info = inspect_job(task_id)
+            _print_json(info)
+            return 1
+
+        if wait_seconds > 0 and (time.monotonic() - start) >= wait_seconds:
+            info = inspect_job(task_id)
+            _print_json(info)
+            return 0
+
+        await asyncio.sleep(poll_interval)
+
+
+async def _cmd_jobs(args: argparse.Namespace) -> int:
+    jobs = list_jobs(limit=args.limit)
+    _print_json({"ok": True, "count": len(jobs), "jobs": jobs})
+    return 0
+
+
+async def _cmd_stop(args: argparse.Namespace) -> int:
+    res = stop_job(args.task_id)
+    _print_json(res)
+    return 0 if res.get("ok") else 1
+
+
 async def _run_one_batch_item(
-    item: dict[str, Any], default_cwd: str, args: argparse.Namespace, sem: asyncio.Semaphore
+    item: Any, idx: int, default_cwd: str, args: argparse.Namespace, sem: asyncio.Semaphore
 ) -> dict[str, Any]:
+    if not isinstance(item, dict):
+        return {
+            "name": f"task-{idx + 1}",
+            "status": "failed",
+            "error": f"Batch item at index {idx} must be a JSON object, got {type(item).__name__}",
+        }
     async with sem:
-        name = str(item.get("name") or item.get("worktree_name") or "part")
+        name = str(item.get("name") or item.get("worktree_name") or f"part-{idx + 1}")
         prompt = str(item.get("prompt") or "").strip()
         if not prompt:
             return {"name": name, "status": "failed", "error": "Empty prompt in batch item"}
@@ -83,7 +325,8 @@ async def _run_one_batch_item(
         wt_name = item.get("worktree_name") or (name if use_wt else None)
         model = item.get("model", args.model)
         effort = item.get("reasoning_effort", args.reasoning_effort)
-        timeout = int(item.get("timeout", args.timeout))
+        timeout = int(item.get("timeout", item.get("max_runtime", args.timeout)))
+        idle_timeout = int(item.get("idle_timeout", args.idle_timeout))
         max_diff = int(item.get("max_diff_chars", args.max_diff_chars))
 
         record = await _prepare_task_record(
@@ -100,6 +343,7 @@ async def _run_one_batch_item(
             resume_session_id=item.get("resume"),
             append_system_prompt=item.get("append_system_prompt", args.append_system_prompt),
             timeout_seconds=timeout,
+            idle_timeout_seconds=idle_timeout,
             max_diff_chars=max_diff,
             strict_mcp_config=not args.allow_external_mcp,
         )
@@ -119,7 +363,7 @@ async def _cmd_batch(args: argparse.Namespace) -> int:
     started = time.time()
     sem = asyncio.Semaphore(max(1, args.concurrency))
     results = await asyncio.gather(
-        *[_run_one_batch_item(item, args.cwd, args, sem) for item in items],
+        *[_run_one_batch_item(item, idx, args.cwd, args, sem) for idx, item in enumerate(items)],
         return_exceptions=True,
     )
 
@@ -128,7 +372,13 @@ async def _cmd_batch(args: argparse.Namespace) -> int:
     for idx, res in enumerate(results):
         if isinstance(res, Exception):
             all_ok = False
-            formatted.append({"name": items[idx].get("name", f"task-{idx}"), "status": "failed", "error": str(res)})
+            raw_item = items[idx]
+            name = (
+                raw_item.get("name", f"task-{idx + 1}")
+                if isinstance(raw_item, dict)
+                else f"task-{idx + 1}"
+            )
+            formatted.append({"name": name, "status": "failed", "error": str(res)})
         else:
             if res.get("status") != "completed":
                 all_ok = False
@@ -186,6 +436,8 @@ async def _cmd_doctor(_args: argparse.Namespace) -> int:
             "qodercli_version": ver_out.strip() or None,
             "default_model": _resolve_model(None),
             "default_reasoning_effort": _resolve_reasoning_effort(None),
+            "default_idle_timeout_seconds": _resolve_idle_timeout(None),
+            "default_max_runtime_seconds": _resolve_max_runtime(None),
             "error": ver_err.strip() if rc != 0 else None,
         }
     )
@@ -234,8 +486,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ligong",
         description=(
-            "Ligong (力工) — Zero-polling, stream-tracked CLI wrapper for qodercli with git worktree isolation. "
-            f"Defaults: model={DEFAULT_MODEL_FALLBACK}, reasoning_effort={DEFAULT_REASONING_EFFORT_FALLBACK}."
+            "Ligong (力工) — Activity-watched, zero-polling CLI wrapper for qodercli with git worktree isolation. "
+            f"Defaults: model={DEFAULT_MODEL_FALLBACK}, reasoning_effort={DEFAULT_REASONING_EFFORT_FALLBACK}, "
+            f"idle_timeout={DEFAULT_IDLE_TIMEOUT_SECONDS}s, max_runtime={DEFAULT_MAX_RUNTIME_SECONDS}s."
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -248,16 +501,69 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--permission-mode", default="bypass_permissions", help="qodercli permission mode.")
         p.add_argument("--append-system-prompt", default=None, help="Extra system prompt constraints.")
         p.add_argument("--allow-external-mcp", action="store_true", help="Do not pass --strict-mcp-config (slower startup).")
-        p.add_argument("--timeout", type=int, default=900, help="Hard timeout in seconds per task (default: 900).")
+        p.add_argument(
+            "--idle-timeout",
+            type=int,
+            default=DEFAULT_IDLE_TIMEOUT_SECONDS,
+            help=(
+                "Stall watchdog in seconds: only interrupts if qodercli emits zero events for this long "
+                f"(default: {DEFAULT_IDLE_TIMEOUT_SECONDS}, 0 = disabled)."
+            ),
+        )
+        p.add_argument(
+            "--max-runtime",
+            "--timeout",
+            dest="timeout",
+            type=int,
+            default=DEFAULT_MAX_RUNTIME_SECONDS,
+            help=(
+                "Overall safety ceiling in seconds per task "
+                f"(default: {DEFAULT_MAX_RUNTIME_SECONDS}, 0 = unlimited; active tasks are NOT cut off early)."
+            ),
+        )
         p.add_argument("--max-diff-chars", type=int, default=25000, help="Max git diff chars in output (default: 25000).")
+
+    def add_single_task_flags(p: argparse.ArgumentParser) -> None:
+        add_common_exec_flags(p)
+        p.add_argument("--worktree-name", default=None, help="Custom suffix for worktree dir and branch.")
+        p.add_argument("-r", "--resume", default=None, help="Resume a previous qodercli session_id.")
+        p.add_argument("-f", "--prompt-file", default=None, help="Read task prompt from a file.")
+        p.add_argument("prompt", nargs="*", help="Task prompt (or pipe via stdin / --prompt-file).")
 
     # ligong run
     p_run = sub.add_parser("run", help="Run one task via qodercli and emit structured JSON + git diff.")
-    add_common_exec_flags(p_run)
-    p_run.add_argument("--worktree-name", default=None, help="Custom suffix for worktree dir and branch.")
-    p_run.add_argument("-r", "--resume", default=None, help="Resume a previous qodercli session_id.")
-    p_run.add_argument("-f", "--prompt-file", default=None, help="Read task prompt from a file.")
-    p_run.add_argument("prompt", nargs="*", help="Task prompt (or pipe via stdin / --prompt-file).")
+    add_single_task_flags(p_run)
+
+    # ligong start (detached persistent background job)
+    p_start = sub.add_parser(
+        "start",
+        help="Launch a detached persistent job that survives shell disconnects; check with `ligong wait` / `ligong status`.",
+    )
+    add_single_task_flags(p_start)
+
+    # ligong status / wait / jobs / stop
+    p_status = sub.add_parser("status", help="Inspect live progress or final result of a job by task_id.")
+    p_status.add_argument("task_id", help="Job task_id (e.g. q-1a2b3c4d).")
+
+    p_wait = sub.add_parser("wait", help="Wait for a detached job to finish and emit its full JSON result.")
+    p_wait.add_argument("task_id", help="Job task_id (e.g. q-1a2b3c4d).")
+    p_wait.add_argument(
+        "--wait-seconds",
+        type=int,
+        default=0,
+        help="Optional wait window in seconds (0 = wait until finished; never kills the job).",
+    )
+    p_wait.add_argument("--poll-interval", type=float, default=0.5, help=argparse.SUPPRESS)
+
+    p_jobs = sub.add_parser("jobs", help="List recent ligong runs and detached jobs.")
+    p_jobs.add_argument("--limit", type=int, default=20, help="Max jobs to list (default: 20).")
+
+    p_stop = sub.add_parser("stop", help="Gracefully stop a running detached job (SIGINT -> SIGTERM -> SIGKILL).")
+    p_stop.add_argument("task_id", help="Job task_id to stop.")
+
+    # internal detached worker entrypoint
+    p_worker = sub.add_parser("_worker", help=argparse.SUPPRESS)
+    p_worker.add_argument("--job-dir", required=True)
 
     # ligong batch
     p_batch = sub.add_parser(
@@ -315,6 +621,12 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     handlers = {
         "run": _cmd_run,
+        "start": _cmd_start,
+        "status": _cmd_status,
+        "wait": _cmd_wait,
+        "jobs": _cmd_jobs,
+        "stop": _cmd_stop,
+        "_worker": _cmd_worker,
         "batch": _cmd_batch,
         "merge": _cmd_merge,
         "clean": _cmd_clean,

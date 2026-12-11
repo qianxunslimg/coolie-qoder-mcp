@@ -167,7 +167,29 @@ ligong run --cwd <worktree_path> --no-worktree -r <session_id> \
   "修复 Review 中指出的边界条件并重跑单测"
 ```
 
-### 3. 多路并行批处理 (`ligong batch`)
+> [!TIP]
+> **活性看门狗 + 零浪费落盘**：Ligong 默认采用**基于进展的活性看门狗**（`--idle-timeout 300`，连续 5 分钟无任何新事件才判定卡死）+ 宽松总上限（`--max-runtime 3600`，`0` 为不限），只要任务每轮都在推进就不会中途被砍；且每轮进展实时写入 `~/.cache/ligong/runs/<task_id>/progress.md`，中断时按 `SIGINT → SIGTERM → SIGKILL` 优雅退出并自动给出安全接力指令。
+
+### 3. 持久化后台任务 (`ligong start` / `wait` / `status` / `jobs` / `stop`)
+
+对于超长重任务，如果担心外层客户端 Shell 超时断连，可直接启动**脱离 Shell 的持久化后台任务**：
+
+```bash
+# 🚀 立即在后台脱离启动，返回 task_id 与 progress_file
+ligong start --cwd /path/to/repo --worktree-name big-refactor -f /tmp/spec.md
+
+# 👀 随时查看实时轮次、idle 秒数与进展尾部（不阻塞）
+ligong status <task_id>
+
+# ⏳ 阻塞等待直到任务完成并输出完整 JSON（支持 --wait-seconds 分段等待，不会杀死后台任务）
+ligong wait <task_id>
+
+# 📋 列出最近任务 / 🛑 优雅停止任务
+ligong jobs --limit 20
+ligong stop <task_id>
+```
+
+### 4. 多路并行批处理 (`ligong batch`)
 
 准备任务清单 `/tmp/tasks.json`：
 
@@ -197,7 +219,7 @@ ligong run --cwd <worktree_path> --no-worktree -r <session_id> \
 ligong batch --cwd /path/to/repo --tasks-file /tmp/tasks.json --concurrency 4
 ```
 
-### 4. 验收合并与清理 (`ligong merge` / `ligong clean`)
+### 5. 验收合并与清理 (`ligong merge` / `ligong clean`)
 
 ```bash
 # ✅ 验收通过：自动提交 worktree → 合并回主分支 → 清理 worktree 与临时分支
@@ -211,7 +233,7 @@ ligong clean --repo /path/to/repo \
   --branch qoder/feat-auth --force
 ```
 
-### 5. 令牌与工作量遥测 (`ligong stats`)
+### 6. 令牌与工作量遥测 (`ligong stats`)
 
 Ligong 会把每次任务的令牌估算与工作量指标追加写入本地账本 `~/.cache/ligong/stats.jsonl`（可用 `LIGONG_STATS_FILE` 覆盖），并可与 Antigravity 大脑转录对比：
 
@@ -330,6 +352,9 @@ ligong stats --stats-file /path/to/stats.jsonl
 | `QODER_DEFAULT_REASONING_EFFORT` | `max` | 默认思考深度（如 `low` / `medium` / `high` / `xhigh` / `max`，置空则不传） |
 | `QODERCLI_BIN` | 自动探测 `PATH` / `~/.local/bin/qodercli` | 自定义 `qodercli` 可执行文件路径 |
 | `QODER_MCP_WORKTREE_ROOT` | `~/.cache/qoder-mcp/worktrees` | 隔离 worktree 的统一存放根目录 |
+| `LIGONG_IDLE_TIMEOUT` | `300` | 活性看门狗秒数（连续无新事件才判卡死，`0` = 关闭） |
+| `LIGONG_MAX_RUNTIME` | `3600` | 单任务总时长安全上限秒数（`0` = 不限） |
+| `LIGONG_RUNS_DIR` | `~/.cache/ligong/runs` | 每次运行的实时进度 `progress.md` / `meta.json` / `result.json` 落盘目录 |
 
 ---
 
@@ -341,13 +366,14 @@ ligong-qoder-mcp/
 ├── README.md                # 项目文档
 ├── src/ligong/
 │   ├── __init__.py
-│   ├── cli.py               # 零轮询 CLI (run / batch / merge / clean / models / doctor / stats / setup)
-│   ├── server.py            # stream-json 执行引擎 & MCP 2.x Server
+│   ├── cli.py               # 零轮询 CLI (run / start / status / wait / jobs / stop / batch / merge / clean / models / doctor / stats / setup)
+│   ├── jobs.py              # 增量进度落盘、持久化后台任务状态检查与优雅停机
+│   ├── server.py            # 活性看门狗 stream-json 执行引擎 & MCP 2.x Server
 │   ├── setup.py             # 幂等多大脑安装器 (antigravity / codex / claude)
 │   ├── stats.py             # 令牌估算、账本持久化、工作量汇总与仪表盘
 │   └── git_ops.py           # Worktree 隔离、未跟踪文件 diff 预览、安全合并回滚
 └── tests/
-    ├── test_server.py       # CLI 参数、stream-json 解析与超时字段单测
+    ├── test_server.py       # CLI 参数、活性看门狗、优雅停机、智能接力与持久化后台任务测试
     ├── test_setup.py        # 多大脑安装器幂等性与 dry-run 单测
     ├── test_stats.py        # 令牌估算、账本读写、汇总与大脑转录解析单测
     └── test_git_ops.py      # 真实临时 Git 仓库异步集成测试（含冲突回滚）
